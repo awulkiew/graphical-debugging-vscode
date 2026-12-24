@@ -50,9 +50,11 @@ function createMessagePlot(message: any, system: draw.System): number {
 }
 
 let drawableData: draw.PlotlyData[] = [];
+let drawableRevision = 0;
 
 function prepareMessage(potlyData: draw.PlotlyData[], colorTheme: vscode.ColorTheme): any {
 	let message = {
+		revision: drawableRevision,
 		color: '#888',
 		gridcolor: '#888',
 		activecolor: '#888',
@@ -156,6 +158,7 @@ export function activate(context: vscode.ExtensionContext) {
 			variable.type = t;
 			graphicalWatch.refresh(variable);
 		}
+		++drawableRevision;
 		//graphicalWatch.refreshAll();
 
 		const message = prepareMessage(drawableData, vscode.window.activeColorTheme);
@@ -213,6 +216,7 @@ export function activate(context: vscode.ExtensionContext) {
 							drawableData[i] = d;
 						}
 					}
+					++drawableRevision;
 					e.variable.type = t;
 					graphicalWatch.refresh(e.variable);
 					const message = prepareMessage(drawableData, vscode.window.activeColorTheme);
@@ -227,6 +231,7 @@ export function activate(context: vscode.ExtensionContext) {
 				const i = graphicalWatch.variables.indexOf(e.variable);
 				if (i >= 0 && i < drawableData.length) {
 					drawableData.splice(i, 1);
+					++drawableRevision;
 					if (drawableData.length > 0) {
 						const message = prepareMessage(drawableData, vscode.window.activeColorTheme);
 						webview.showAndPostMessage(message);

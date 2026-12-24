@@ -1,0 +1,8 @@
+The pinned.svg and unpin.svg icons are from Microsoft VS Code Codicons:
+https://github.com/microsoft/vscode-codicons
+Copyright Microsoft Corporation.
+
+They are licensed under the Creative Commons Attribution 4.0 International license:
+https://creativecommons.org/licenses/by/4.0/
+
+The icon paths are reproduced without modification.

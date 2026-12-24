@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import * as fs from 'fs';
 import * as path from 'path';
 
 export class Webview {
@@ -55,8 +56,16 @@ export class Webview {
 			const plotlyPath = vscode.Uri.file(
 				path.join(this._context.extensionPath, 'resources', 'plotly-2.18.1.min.js')
 			);
+			const pinnedIconSvg = fs.readFileSync(
+				path.join(this._context.extensionPath, 'resources', 'pinned.svg'),
+				'utf8'
+			);
+			const unpinIconSvg = fs.readFileSync(
+				path.join(this._context.extensionPath, 'resources', 'unpin.svg'),
+				'utf8'
+			);
 			const plotlySrc = this._panel.webview.asWebviewUri(plotlyPath);
-			this._panel.webview.html = this.getWebviewContent(plotlySrc);
+			this._panel.webview.html = this.getWebviewContent(plotlySrc, pinnedIconSvg, unpinIconSvg);
 
 			// Failsafe
 			setTimeout(() => {
@@ -76,7 +85,7 @@ export class Webview {
 		this._panel?.dispose();
 	}
 
-	private getWebviewContent(plotlySrc: vscode.Uri) {
+	private getWebviewContent(plotlySrc: vscode.Uri, pinnedIconSvg: string, unpinIconSvg: string) {
 		return `<!DOCTYPE html>
 				<html lang="en" style="margin:0;padding:0;height:100%;">
 				<head>
@@ -85,6 +94,15 @@ export class Webview {
 					<title>Graphical Watch</title>
 					<script src="${plotlySrc}"></script>
 					<script>
+						var plotStates = new WeakMap();
+						var plotListeners = new WeakSet();
+						var pinnedIconPath = new DOMParser()
+							.parseFromString(${JSON.stringify(pinnedIconSvg)}, 'image/svg+xml')
+							.querySelector('path').getAttribute('d');
+						var unpinIconPath = new DOMParser()
+							.parseFromString(${JSON.stringify(unpinIconSvg)}, 'image/svg+xml')
+							.querySelector('path').getAttribute('d');
+
 						function getLayout(color, gridcolor, activecolor, projection) {
 							return {
 								showlegend: false,
@@ -147,14 +165,33 @@ export class Webview {
 							if (plots.length === 1) {
 								plots[0].setAttribute("style", "margin:0;padding:0;width:100%;height:100%;");
 							} else if (plots.length > 1) {
-								for (plot of plots)
+								for (let plot of plots) {
 									plot.setAttribute("style", "margin:0;padding:0;width:100vw;height:100vw;");
+								}
 							}
 							return plots;
 						}
 
-						var layout = getLayout('#888', '#888', '#888', 'orthographic', 0);
 						var config = {
+							modeBarButtonsToAdd: [{
+								name: 'followGeometry',
+								title: 'Hold view',
+								icon: function() {
+									let icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+									icon.setAttribute('viewBox', '0 0 16 16');
+									icon.setAttribute('class', 'icon graphicaldebugging-follow-icon');
+									icon.setAttribute('height', '1em');
+									icon.setAttribute('width', '1em');
+									icon.setAttribute('aria-hidden', 'true');
+									let path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+									path.setAttribute('d', unpinIconPath);
+									icon.appendChild(path);
+									return icon;
+								},
+								click: function(plot) {
+									togglePlotFollow(plot);
+								}
+							}],
 							modeBarButtonsToRemove: ['select', 'lasso', 'resetScale', 'toImage', 'sendDataToCloud'],
 							displaylogo: false,
 							responsive: true,
@@ -164,15 +201,140 @@ export class Webview {
 				</head>
 				<body style="margin:0;padding:0;height:100%;">
 					<script>
+						function updatePlotButton(plot, state) {
+							let icon = plot.querySelector('.graphicaldebugging-follow-icon');
+							if (!icon) {
+								return;
+							}
+							let button = icon.parentElement;
+							let group = button.parentElement;
+							let modebar = group.parentElement;
+							if (modebar && modebar.firstChild !== group) {
+								modebar.insertBefore(group, modebar.firstChild);
+							}
+							button.classList.add('graphicaldebugging-follow-button');
+							button.setAttribute('aria-label', state.follow ? 'Hold view' : 'Follow geometry');
+							button.setAttribute('data-title', state.follow ? 'Hold view' : 'Follow geometry');
+							icon.querySelector('path').setAttribute(
+								'd',
+								state.follow ? unpinIconPath : pinnedIconPath
+							);
+						}
+
+						function renderPlot(plot, state) {
+							let plotData = state.plotData;
+							let message = state.message;
+							let layout = getLayout(message.color, message.gridcolor, message.activecolor, message.projection);
+							layout.uirevision = state.revision;
+							layout.geo.projection.rotation.lon = state.follow ? plotData.lonmid : state.longitude;
+							if (plotData.system === 'geographic') {
+								layout.geo.fitbounds = state.follow ? 'locations' : false;
+							}
+							if (plotData.scaleanchor) {
+								layout.yaxis.scaleanchor = 'x';
+							}
+
+							state.programmatic = true;
+							let renderToken = ++state.renderToken;
+							Plotly.react(plot, plotData.traces, layout, config).then(() => {
+								if (state.renderToken === renderToken) {
+									state.programmatic = false;
+								}
+								attachPlotListener(plot);
+								updatePlotButton(plot, state);
+							});
+						}
+
+						function attachPlotListener(plot) {
+							if (plotListeners.has(plot)) {
+								return;
+							}
+							plotListeners.add(plot);
+							plot.on('plotly_relayout', eventData => {
+								let state = plotStates.get(plot);
+								if (!state || state.programmatic) {
+									return;
+								}
+								if (isPlotReset(state.plotData.system, eventData)) {
+									setPlotFollow(plot, state, true);
+								} else if (state.follow) {
+									state.follow = false;
+									updatePlotButton(plot, state);
+								}
+							});
+						}
+
+						function isPlotReset(system, eventData) {
+							if (system === 'geographic') {
+								const hasCenter = eventData['geo.center.lon'] !== undefined
+									&& eventData['geo.center.lat'] !== undefined;
+								const hasRotation = eventData['geo.projection.rotation.lon'] !== undefined;
+								const hasFitbounds = eventData['geo.fitbounds'] !== undefined;
+								const hasScaleOrLatitude = eventData['geo.projection.scale'] !== undefined
+									|| eventData['geo.projection.rotation.lat'] !== undefined;
+								return hasCenter && hasRotation && hasFitbounds && hasScaleOrLatitude;
+							}
+							return eventData['xaxis.autorange'] === true
+								|| eventData['yaxis.autorange'] === true;
+						}
+
+						function setPlotFollow(plot, state, follow) {
+							if (state.follow === follow) {
+								return;
+							}
+							state.follow = follow;
+							if (follow) {
+								++state.followGeneration;
+								state.longitude = state.plotData.lonmid;
+								state.revision = state.baseRevision + ':follow:' + state.dataRevision + ':' + state.followGeneration;
+								renderPlot(plot, state);
+							}
+							updatePlotButton(plot, state);
+						}
+
+						function togglePlotFollow(plot) {
+							let state = plotStates.get(plot);
+							if (state) {
+								setPlotFollow(plot, state, !state.follow);
+							}
+						}
+
 						window.addEventListener('message', event => {
-							let layout = getLayout(event.data.color, event.data.gridcolor, event.data.activecolor, event.data.projection);
 							let plots = setupPlotElements(event.data.plots.length);
 							for (let i = 0 ; i < event.data.plots.length ; ++i) {
-								layout.geo.projection.rotation.lon = event.data.plots[i].lonmid;
-								if (event.data.plots[i].scaleanchor) {
-									layout.yaxis.scaleanchor = 'x';
+								let plotData = event.data.plots[i];
+								let baseRevision = plotData.system + ':' + event.data.projection;
+								let plotState = plotStates.get(plots[i]);
+								if (!plotState) {
+									plotState = {
+										baseRevision: baseRevision,
+										dataRevision: event.data.revision,
+										followGeneration: 0,
+										follow: true,
+										revision: baseRevision + ':follow:' + event.data.revision + ':0',
+										longitude: plotData.lonmid,
+										renderToken: 0,
+										programmatic: false
+									};
+									plotStates.set(plots[i], plotState);
+								} else if (plotState.baseRevision !== baseRevision) {
+									plotState.baseRevision = baseRevision;
+									plotState.dataRevision = event.data.revision;
+									if (plotState.follow) {
+										plotState.revision = baseRevision + ':follow:' + event.data.revision + ':' + plotState.followGeneration;
+										plotState.longitude = plotData.lonmid;
+									}
+								} else if (plotState.dataRevision !== event.data.revision) {
+									plotState.dataRevision = event.data.revision;
+									if (plotState.follow) {
+										plotState.revision = baseRevision + ':follow:' + event.data.revision + ':' + plotState.followGeneration;
+										plotState.longitude = plotData.lonmid;
+									}
 								}
-								Plotly.newPlot(plots[i], event.data.plots[i].traces, layout, config);
+								plotState.message = event.data;
+								plotState.plotData = plotData;
+								updatePlotButton(plots[i], plotState);
+								renderPlot(plots[i], plotState);
 							}
 						});
 
