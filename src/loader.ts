@@ -346,10 +346,8 @@ export class ContiguousArray extends ContiguousContainer
         const sizeOf = await dbg.sizeOf(variable.name);
         if (sizeOf === undefined)
             return false;
-        const startOffset = await dbg.addressOffset(variable.name, startStr);
-        if (startOffset === undefined)
-            return false;
-        if (startOffset >= sizeOf)
+        const startOffset = await dbg.memberOffset(variable.name, startStr);
+        if (startOffset === undefined || startOffset >= sizeOf)
             return false;
         const elemStr = this.element(variable);
         if (elemStr === undefined)
@@ -357,7 +355,7 @@ export class ContiguousArray extends ContiguousContainer
         const elemSizeOf = await dbg.sizeOf(elemStr);
         if (elemSizeOf === undefined)
             return false;
-        this._memoryCA = {startReader, startOffset: new Number(startOffset).valueOf(), sizeOf, elemSizeOf};
+        this._memoryCA = {startReader, startOffset, sizeOf, elemSizeOf};
         return true;
     }
     
@@ -415,13 +413,11 @@ export class Array extends ContiguousArray {
         if (sizeReader === undefined)
             return false;
         const sizeOffset = sizeReader instanceof debug.NumericReader
-                         ? await dbg.addressOffset(variable.name, sizeStr)
+                         ? await dbg.memberOffset(variable.name, sizeStr)
                          : 0;
-        if (sizeOffset === undefined)
+        if (sizeOffset === undefined || sizeOffset >= this._memoryCA.sizeOf)
             return false;
-        if (sizeOffset >= this._memoryCA.sizeOf)
-            return false;
-        this._memory = {sizeReader, sizeOffset: new Number(sizeOffset).valueOf()};
+        this._memory = {sizeReader, sizeOffset};
         return true;
     }
 
@@ -454,11 +450,12 @@ export class DArray extends ContiguousArray {
             return;
         const byteSize = (finish - start);
         const elemSizeOf = BigInt(this._memory.elemSizeOf);
-        if (byteSize % elemSizeOf !== BigInt(0))
+        if (byteSize < 0n || byteSize > BigInt(Number.MAX_SAFE_INTEGER)
+            || byteSize % elemSizeOf !== BigInt(0))
             return;
-        const size = new Number(byteSize / elemSizeOf).valueOf();
+        const size = Number(byteSize / elemSizeOf);
         const startStr = "0x" + start.toString(16);
-        const elemsBuffer = await dbg.readMemoryBuffer(startStr, 0, new Number(byteSize).valueOf());
+        const elemsBuffer = await dbg.readMemoryBuffer(startStr, 0, Number(byteSize));
         if (elemsBuffer === undefined) {
             return;
         }
@@ -480,10 +477,10 @@ export class DArray extends ContiguousArray {
         const sizeOf = await dbg.sizeOf(variable.name);
         if (sizeOf === undefined)
             return false;
-        const startOffset = await dbg.addressOffset(variable.name, startStr);
+        const startOffset = await dbg.memberOffset(variable.name, startStr);
         if (startOffset === undefined)
             return false;
-        const finishOffset = await dbg.addressOffset(variable.name, finishStr);
+        const finishOffset = await dbg.memberOffset(variable.name, finishStr);
         if (finishOffset === undefined)
             return false;
         if (startOffset >= sizeOf || finishOffset >= sizeOf)
@@ -494,7 +491,7 @@ export class DArray extends ContiguousArray {
         const elemSizeOf = await dbg.sizeOf(elemStr);
         if (elemSizeOf === undefined)
             return false;
-        this._memory = {startReader, finishReader, startOffset: new Number(startOffset).valueOf(), finishOffset: new Number(finishOffset).valueOf(), elemSizeOf};
+        this._memory = {startReader, finishReader, startOffset, finishOffset, elemSizeOf};
         return true;
     }
 
@@ -603,15 +600,13 @@ export class Value {
         const valName = this._name.toString(variable);
         if (valName === undefined)
             return false;
-        const offset = await dbg.addressOffset(variable.name, valName);
-        if (offset === undefined)
-            return false;
-        if (offset < 0 || offset >= sizeOf)
+        const offset = await dbg.memberOffset(variable.name, valName);
+        if (offset === undefined || offset >= sizeOf)
             return false;
         const numericReader = await debug.numericReader(dbg, valName);
         if (numericReader === undefined)
             return false;
-        this._memory = {sizeOf, valueOffset: Number(offset).valueOf(), numericReader};
+        this._memory = {sizeOf, valueOffset: offset, numericReader};
         return true;
     }    
 
@@ -904,17 +899,16 @@ export class Point extends Geometry {
         const yStr = this._yEval.expression.toString(variable);
         if (xStr === undefined || yStr === undefined)
             return false;
-        const xOffset = await dbg.addressOffset(variable.name, xStr);
-        const yOffset = await dbg.addressOffset(variable.name, yStr);
-        if (xOffset === undefined || yOffset === undefined)
-            return false;
-        if (xOffset < 0 || xOffset >= sizeOf || yOffset < 0 || yOffset >= sizeOf)
+        const xOffset = await dbg.memberOffset(variable.name, xStr);
+        const yOffset = await dbg.memberOffset(variable.name, yStr);
+        if (xOffset === undefined || yOffset === undefined
+            || xOffset >= sizeOf || yOffset >= sizeOf)
             return false;
         const xNumericReader = await debug.numericReader(dbg, xStr);
         const yNumericReader = await debug.numericReader(dbg, yStr);
         if (xNumericReader === undefined || yNumericReader === undefined)
             return false;
-        this._memory = {sizeOf, xOffset: Number(xOffset).valueOf(), yOffset: Number(yOffset).valueOf(), xNumericReader, yNumericReader};
+        this._memory = {sizeOf, xOffset, yOffset, xNumericReader, yNumericReader};
         return true;
     }
 

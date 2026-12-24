@@ -433,10 +433,16 @@ export class Debugger {
 
     // An alternative in C++ evaluate ((char*)&variable2Name) - ((char*)&variable1Name)
     async addressOffset(variable1Name: string, variable2Name: string) : Promise<bigint | undefined> {
-        
         const addr1 = await this.address(variable1Name);
         const addr2 = await this.address(variable2Name);
         return addr1 !== undefined && addr2 !== undefined ? addr2 - addr1 : undefined;
+    }
+
+    async memberOffset(variable1Name: string, variable2Name: string) : Promise<number | undefined> {
+        const offset = await this.addressOffset(variable1Name, variable2Name);
+        if (offset === undefined || offset < 0n || offset > BigInt(Number.MAX_SAFE_INTEGER))
+            return undefined;
+        return Number(offset);
     }
 
     async cppIsSignedInt(intType : string) : Promise<boolean | undefined> {
