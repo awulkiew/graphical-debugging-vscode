@@ -5,8 +5,25 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
+### Added
+- Follow or hold the plot view as geometries change during debugging
+### Fixed
+- Various webview and chart issues
 ### Known issues
 - The visualization is not shown after hiding the webview with another window and showing it again
+
+## [0.10.0]
+### Added
+- Support for Java
+- Visualization of Java arrays, numbers and points
+
+## [0.9.0]
+### Added
+- Support for debugpy Python debugger
+- Support for coreclr C# debugger
+- Visualization of C# array, Generic.List and Drawing.Point
+### Fixed
+- Visualization of Shapely geometries
 
 ## [0.8.0]
 ### Added
@@ -25,7 +42,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [0.6.0]
 ### Added
-- Visualization of python numpy.array
+- Visualization of Python numpy.array
 - Support for Jupyter Notebook / Python Kernel Debug Adapter
 - Support for cortex-debug
 - Direction marker at first point/value

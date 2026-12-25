@@ -100,24 +100,27 @@ export class Variable {
 
 
 interface IExpressionPart {
-    toString(variable: Variable): string;
+    toString(variable: Variable, parameter: number | undefined): string;
 }
 class ExpressionString implements IExpressionPart {
     constructor(private _str: string) {}
-    toString(variable: Variable): string { return this._str; }
+    toString(variable: Variable, parameter: number | undefined): string { return this._str; }
 }
 class ExpressionThis implements IExpressionPart {
-    toString(variable: Variable): string { return '(' + variable.name + ')'; }
+    toString(variable: Variable, parameter: number | undefined): string { return '(' + variable.name + ')'; }
 }
 class ExpressionNParam implements IExpressionPart {
     constructor(protected _i: number) {}
-    toString(variable: Variable): string { return variable.nparam(this._i); }
+    toString(variable: Variable, parameter: number | undefined): string { return variable.nparam(this._i); }
 }
 class ExpressionTParam extends ExpressionNParam {
-    toString(variable: Variable): string { return variable.tparam(this._i); }
+    toString(variable: Variable, parameter: number | undefined): string { return variable.tparam(this._i); }
 }
 class ExpressionType implements IExpressionPart {
-    toString(variable: Variable): string { return variable.type; }
+    toString(variable: Variable, parameter: number | undefined): string { return variable.type; }
+}
+class ExpressionIndex implements IExpressionPart {
+    toString(variable: Variable, parameter: number | undefined): string { return parameter !== undefined ? parameter.toString() : "0"; }
 }
 export class Expression
 {
@@ -148,6 +151,10 @@ export class Expression
                     this._parts.push(new ExpressionNParam(parseInt(match[0].substr(2))));
                     index = match.index + match[0].length;
                 }
+                else if (match[0] === '$i') {
+                    this._parts.push(new ExpressionIndex());
+                    index = match.index + 2;
+                }
             }
         }
         if (index < expression.length) {
@@ -155,10 +162,10 @@ export class Expression
         }
     }
 
-    toString(variable: Variable): string {
+    toString(variable: Variable, parameter: number | undefined = undefined): string {
         let result: string = '';
         for (let part of this._parts) {
-            result += part.toString(variable);            
+            result += part.toString(variable, parameter);            
         }
         // TODO: do this only for C++ ?
         // It is possible that this should depend on the debugger
@@ -194,6 +201,15 @@ async function evaluateExpression(dbg: debug.Debugger, variable: Variable, expre
         if (type !== undefined && type !== '')
             vt[1] = type;
     }
+    return new EvaluatedExpression(expr, str, vt[1]);
+}
+
+async function evaluateIndexedExpression(dbg: debug.Debugger, variable: Variable, expressionName: string, parameter: number): Promise<EvaluatedExpression | undefined> {
+	const expr = new Expression(expressionName);
+    const str = expr.toString(variable, parameter);
+    let vt = await dbg.getValueAndRawType(str);
+    if (vt === undefined)
+        return undefined;
     return new EvaluatedExpression(expr, str, vt[1]);
 }
 
@@ -233,18 +249,16 @@ export class Container {
     element(variable: Variable): string | undefined {
         return undefined;
     }
-    async size(dbg: debug.Debugger, variable: Variable): Promise<number> {
-        return Number.NaN;
-    }
-    async forEachElement(dbg: debug.Debugger, variable: Variable, predicate: (elStr: string) => Promise<boolean>): Promise<boolean> {
-        return false;
-    }
-    async forEachMemoryBlock(dbg: debug.Debugger, variable: Variable, predicate: (buffer: Buffer, offset: number, count: number) => boolean): Promise<boolean> {
-        return false;
-    }
+    async forEachElement(dbg: debug.Debugger, variable: Variable, predicate: (element: string) => Promise<boolean>): Promise<boolean> { return false; }
+    async forEachHybrid(dbg: debug.Debugger, variable: Variable, predicate: (element: Buffer) => Promise<boolean>): Promise<boolean> { return false; }
+    async forEachMem(dbg: debug.Debugger, buffer: Buffer, predicate: (element: Buffer) => Promise<boolean>): Promise<boolean> { return false; }
+    async initMem(dbg: debug.Debugger, variable: Variable): Promise<boolean> { return false; }
 }
 
-export class ArrayBase extends Container
+export class RandomAccessContainer extends Container {}
+export class ContiguousContainer extends RandomAccessContainer {}
+
+export class ContiguousArray extends ContiguousContainer
 {
     constructor(protected _start: Expression) {
         super();
@@ -254,87 +268,290 @@ export class ArrayBase extends Container
         return '(' + this._start.toString(variable) + ')[0]';
     }
 
-    async forEachElement(dbg: debug.Debugger, variable: Variable, predicate: (elStr: string) => Promise<boolean>): Promise<boolean> {
+    async forEachElement(dbg: debug.Debugger, variable: Variable, predicate: (element: string) => Promise<boolean>): Promise<boolean> {
         const size = await this.size(dbg, variable);
-        if (Number.isNaN(size) || size < 0)
+        if (size === undefined || !Number.isSafeInteger(size) || size < 0)
             return false;
+        // NOTE: Parallelizing with Promise.all() would create a promise for
+        //   every element and prevent early exit on failure.
         for (let i = 0; i < size; ++i) {
             const elStr = '(' + this._start.toString(variable) + ')[' + i.toString() + ']';
-            const ok = await predicate(elStr);
-            if (! ok)
+            if (!await predicate(elStr))
                 return false;
         }
         return true;
     }
 
-    async forEachMemoryBlock(dbg: debug.Debugger, variable: Variable, predicate: (buffer: Buffer, offset: number, count: number) => boolean): Promise<boolean> {
-        // TODO: if not contingeous return false
-        
+    async forEachHybrid(dbg: debug.Debugger, variable: Variable, predicate: (element: Buffer) => Promise<boolean>): Promise<boolean> {
         const size = await this.size(dbg, variable);
-        if (Number.isNaN(size) || size < 0)
+        if (size === undefined || !Number.isSafeInteger(size) || size < 0)
             return false;
-        if (size == 0)
+        if (size === 0)
             return true;
         const elStr = this.element(variable);
         if (elStr === undefined)
             return false;
-        const a = await dbg.getAddress(elStr);
-        if (a === undefined)
+        const elSizeOf = await dbg.sizeOf(elStr);
+        if (elSizeOf === undefined || !Number.isSafeInteger(elSizeOf) || elSizeOf <= 0)
             return false;
-        const t = await dbg.getType(elStr);
-        if (t === undefined)
+        const byteSize = size * elSizeOf;
+        if (!Number.isSafeInteger(byteSize))
             return false;
-        const bsStr = await dbg.getValue('sizeof(' + t + '[' + size + '])');
-        if (bsStr === undefined)
+        const startExpr = await dbg.evaluate(this._start.toString(variable));
+        if (!startExpr?.memoryReference)
             return false;
-        const bs = Number.parseInt(bsStr);
-        if (Number.isNaN(bs) || bs <= 0)
+        const buffer = await dbg.readMemoryBuffer(startExpr.memoryReference, 0, byteSize);
+        if (buffer === undefined || buffer.byteLength !== byteSize)
             return false;
-        const buffer = await dbg.readMemoryBuffer(a, 0, bs);
-        if (buffer === undefined || buffer.byteLength !== bs)
+        return this.forEachBuffer(buffer, size, elSizeOf, predicate);
+    }
+
+    protected async size(dbg: debug.Debugger, variable: Variable): Promise<number | undefined> { return undefined; }
+
+    protected async forEachBuffer(buffer: Buffer, size: number, elemSizeOf: number, predicate: (element: Buffer) => Promise<boolean>): Promise<boolean> {
+        if (!Number.isSafeInteger(size) || size < 0 || !Number.isSafeInteger(elemSizeOf) || elemSizeOf <= 0)
             return false;
-        if (bs % size !== 0)
+        const byteSize = size * elemSizeOf;
+        if (!Number.isSafeInteger(byteSize) || buffer.byteLength !== byteSize)
             return false;
-        const es = bs / size;
         for (let i = 0; i < size; ++i) {
-            const ok = predicate(buffer, i * es, es);
-            if (! ok)
+            if (!await predicate(buffer.slice(i * elemSizeOf, (i + 1) * elemSizeOf)))
                 return false;
         }
         return true;
     }
+
+    protected async forEachMemCA(dbg: debug.Debugger, buffer: Buffer, size: number, predicate: (element: Buffer) => Promise<boolean>): Promise<boolean> {
+        if (this._memoryCA === undefined)
+            return false;
+        if (!Number.isSafeInteger(size) || size < 0)
+            return false;
+        if (size === 0)
+            return true;
+        const byteSize = size * this._memoryCA.elemSizeOf;
+        if (!Number.isSafeInteger(byteSize))
+            return false;
+        let elemsBuffer: Buffer | undefined = undefined;
+        if (this._memoryCA.startReader instanceof debug.PointerReader) {
+            const start = this._memoryCA.startReader.read(buffer, this._memoryCA.startOffset);
+            if (start === undefined)
+                return false;
+            const startStr = "0x" + start.toString(16);
+            elemsBuffer = await dbg.readMemoryBuffer(startStr, 0, byteSize);
+            if (elemsBuffer === undefined || elemsBuffer.byteLength !== byteSize)
+                return false;
+        }
+        // This may not be correct for all languages
+        else if (dbg.language() === debug.Language.Cpp) {
+            elemsBuffer = buffer.slice(this._memoryCA.startOffset, this._memoryCA.startOffset + byteSize);
+        }
+        else {
+            return false;
+        }
+        return this.forEachBuffer(elemsBuffer, size, this._memoryCA.elemSizeOf, predicate);
+    }
+
+    protected async initMemCA(dbg: debug.Debugger, variable: Variable): Promise<boolean> {
+        this._memoryCA = undefined;
+        const startStr = this._start.toString(variable);
+        let startReader: debug.PointerReader | number | undefined = undefined;
+        startReader = await debug.pointerReader(dbg, startStr);
+        if (startReader === undefined) {
+            
+            const type = await dbg.getType(startStr);
+            if (type !== undefined && dbg.isArray(type))
+                startReader = 0; // TODO: change, use number as dummy type for now
+        }
+        if (startReader === undefined)
+            return false;
+        const sizeOf = await dbg.sizeOf(variable.name);
+        if (sizeOf === undefined)
+            return false;
+        const startOffset = await dbg.memberOffset(variable.name, startStr);
+        if (startOffset === undefined || startOffset >= sizeOf)
+            return false;
+        const elemStr = this.element(variable);
+        if (elemStr === undefined)
+            return false;
+        const elemSizeOf = await dbg.sizeOf(elemStr);
+        if (elemSizeOf === undefined)
+            return false;
+        this._memoryCA = {startReader, startOffset, sizeOf, elemSizeOf};
+        return true;
+    }
+    
+    protected _memoryCA: {startReader: debug.PointerReader | number; startOffset: number; sizeOf: number, elemSizeOf: number} | undefined = undefined;
 }
 
-// Array defined by start and size
-export class Array extends ArrayBase
-{
+// Static array
+export class Array extends ContiguousArray {
+
     constructor(start: Expression, private _size: Expression) {
         super(start);
     }
 
-    async size(dbg: debug.Debugger, variable: Variable): Promise<number> {
+    protected async size(dbg: debug.Debugger, variable: Variable): Promise<number | undefined> {
         const sizeStr = this._size.toString(variable);
-        const sizeVal = await dbg.getValue(sizeStr);
-        return sizeVal !== undefined ? parseInt(sizeVal) : Number.NaN;
+        const sizeNum = Number(sizeStr); // Size can be compile-time constant
+        if (!Number.isNaN(sizeNum))
+            return sizeNum;
+        const size = await dbg.getValue(sizeStr);
+        return size !== undefined ? parseInt(size) : undefined;
     }
+
+    async forEachMem(dbg: debug.Debugger, buffer: Buffer, predicate: (element: Buffer) => Promise<boolean>): Promise<boolean> {
+        if (this._memory === undefined)
+            return false;
+        let size: number | undefined;
+        if (this._memory.sizeReader instanceof debug.NumericReader) {
+            size = this._memory.sizeReader.read(buffer, this._memory.sizeOffset);
+            if (size === undefined)
+                return false;
+        }
+        else {
+            // The assumption is that compile-time size is unchanged between initMem and forEachMem.
+            size = this._memory.sizeReader;
+        }
+        return this.forEachMemCA(dbg, buffer, size, predicate);
+    }
+
+    async initMem(dbg: debug.Debugger, variable: Variable): Promise<boolean> {
+        if (! await super.initMemCA(dbg, variable))
+            return false;
+        if (this._memoryCA === undefined)
+            return false;
+        const sizeStr = this._size.toString(variable);
+        // Size can be compile-time constant
+        const sizeNum = Number(sizeStr)
+        const sizeReader = !Number.isNaN(sizeNum)
+                         ? sizeNum.valueOf()
+                         : await debug.numericReader(dbg, sizeStr);
+        if (sizeReader === undefined)
+            return false;
+        const sizeOffset = sizeReader instanceof debug.NumericReader
+                         ? await dbg.memberOffset(variable.name, sizeStr)
+                         : 0;
+        if (sizeOffset === undefined || sizeOffset >= this._memoryCA.sizeOf)
+            return false;
+        this._memory = {sizeReader, sizeOffset};
+        return true;
+    }
+
+    private _memory: {sizeReader: debug.NumericReader | number; sizeOffset: number;} | undefined = undefined;
 }
 
-// Array defined as start and finish
-export class DArray extends ArrayBase {
+// Dynamic array
+export class DArray extends ContiguousArray {
+
     constructor(start: Expression, private _finish: Expression) {
         super(start);
     }
 
-    async size(dbg: debug.Debugger, variable: Variable): Promise<number> {
+    protected async size(dbg: debug.Debugger, variable: Variable): Promise<number | undefined> {
         const sizeStr = '(' + this._finish.toString(variable) + ')-(' + this._start.toString(variable) + ')';
         const sizeVal = await dbg.getValue(sizeStr);
-        return sizeVal !== undefined ? parseInt(sizeVal) : Number.NaN;
+        return sizeVal !== undefined ? parseInt(sizeVal) : undefined;
+    }
+
+    // TODO: use forEachMemCA and initMemCA
+
+    async forEachMem(dbg: debug.Debugger, buffer: Buffer, predicate: (element: Buffer) => Promise<boolean>): Promise<boolean> {
+        if (this._memory === undefined)
+            return false;
+        const start = this._memory.startReader.read(buffer, this._memory.startOffset);
+        if (start === undefined)
+            return false;
+        const finish = this._memory.finishReader.read(buffer, this._memory.finishOffset);
+        if (finish === undefined)
+            return false;
+        const byteSize = (finish - start);
+        if (byteSize < 0n || byteSize > BigInt(Number.MAX_SAFE_INTEGER))
+            return false;
+        if (byteSize === 0n)
+            return true;
+        if (!Number.isSafeInteger(this._memory.elemSizeOf) || this._memory.elemSizeOf <= 0)
+            return false;
+        const elemSizeOf = BigInt(this._memory.elemSizeOf);
+        if (byteSize % elemSizeOf !== BigInt(0))
+            return false;
+        const size = Number(byteSize / elemSizeOf);
+        const startStr = "0x" + start.toString(16);
+        const elemsBuffer = await dbg.readMemoryBuffer(startStr, 0, Number(byteSize));
+        if (elemsBuffer === undefined || elemsBuffer.byteLength !== Number(byteSize))
+            return false;
+        return this.forEachBuffer(elemsBuffer, size, this._memory.elemSizeOf, predicate);
+    }
+
+    async initMem(dbg: debug.Debugger, variable: Variable): Promise<boolean> {
+        this._memory = undefined;
+        const startStr = this._start.toString(variable);
+        const finishStr = this._finish.toString(variable);
+        const startReader = await debug.pointerReader(dbg, startStr);
+        if (startReader === undefined)
+            return false;
+        const finishReader = await debug.pointerReader(dbg, finishStr);
+        if (finishReader === undefined)
+            return false;
+        const sizeOf = await dbg.sizeOf(variable.name);
+        if (sizeOf === undefined)
+            return false;
+        const startOffset = await dbg.memberOffset(variable.name, startStr);
+        if (startOffset === undefined)
+            return false;
+        const finishOffset = await dbg.memberOffset(variable.name, finishStr);
+        if (finishOffset === undefined)
+            return false;
+        if (startOffset >= sizeOf || finishOffset >= sizeOf)
+            return false;
+        const elemStr = this.element(variable);
+        if (elemStr === undefined)
+            return false;
+        const elemSizeOf = await dbg.sizeOf(elemStr);
+        if (elemSizeOf === undefined)
+            return false;
+        this._memory = {startReader, finishReader, startOffset, finishOffset, elemSizeOf};
+        return true;
+    }
+
+    private _memory: {startReader: debug.PointerReader; finishReader: debug.PointerReader; startOffset: number; finishOffset: number; elemSizeOf: number} | undefined = undefined;
+}
+
+// Indexable/subscriptable array
+export class IArray extends RandomAccessContainer {
+
+    constructor(private _element: Expression, private _size: Expression) {
+        super();
+    }
+
+    element(variable: Variable): string | undefined {
+        return this._element.toString(variable, 0);
+    }
+
+    async forEachElement(dbg: debug.Debugger, variable: Variable, predicate: (element: string) => Promise<boolean>): Promise<boolean> {
+        const size = await this.size(dbg, variable);
+        if (size === undefined || !Number.isSafeInteger(size) || size < 0)
+            return false;
+        // NOTE: Parallelizing with Promise.all() would create a promise for
+        //   every element and prevent early exit on failure.
+        for (let i = 0; i < size; ++i) {
+            const elStr = this._element.toString(variable, i);
+            if (!await predicate(elStr))
+                return false;
+        }
+        return true;
+    }
+
+    private async size(dbg: debug.Debugger, variable: Variable): Promise<number | undefined> {
+        const sizeStr = this._size.toString(variable);
+        // TODO: Check if it's possible to parse size at this point
+        const sizeVal = await dbg.getValue(sizeStr);
+        return sizeVal !== undefined ? parseInt(sizeVal) : undefined;
     }
 }
 
-// TODO: Later when direct memory access is implemented allow passing pointers
-export class LinkedList extends Container
-{
+// TODO: Support direct memory traversal for linked lists.
+export class LinkedList extends Container {
+
     constructor(
         private _size: Expression,
         private _head: Expression,
@@ -351,37 +568,34 @@ export class LinkedList extends Container
         return this._value.toString(headVar);
     }
 
-    async size(dbg: debug.Debugger, variable: Variable): Promise<number> {
-        const sizeStr = this._size.toString(variable);
-        const sizeVal = await dbg.getValue(sizeStr);
-        return sizeVal !== undefined ? parseInt(sizeVal) : Number.NaN;
-    }
-
-    async forEachElement(dbg: debug.Debugger, variable: Variable, predicate: (elStr: string) => Promise<boolean>): Promise<boolean> {
+    async forEachElement(dbg: debug.Debugger, variable: Variable, predicate: (element: string) => Promise<boolean>): Promise<boolean> {
         const size = await this.size(dbg, variable);
-        if (Number.isNaN(size) || size < 0)
+        if (size === undefined || !Number.isSafeInteger(size) || size < 0)
             return false;
-        if (size == 0)
-            return true;
+        
         const headName = '(' + this._head.toString(variable) + ')';
         // TEMP: The original type is used by expression to get Tparams, not the node's type
         let nodeVar = new Variable(headName, variable.type);
         for (let i = 0; i < size; ++i) {
             const elStr = '(' + this._value.toString(nodeVar) + ')';
-            const ok = predicate(elStr);
-            if (! ok)
+            if (!await predicate(elStr))
                 return false;
             nodeVar.name = '(' + this._next.toString(nodeVar) + ')';
         }
         return true;
+    }
+
+    private async size(dbg: debug.Debugger, variable: Variable): Promise<number | undefined> {
+        const sizeStr = this._size.toString(variable);
+        // TODO: Check if it's possible to parse size at this point
+        const sizeVal = await dbg.getValue(sizeStr);
+        return sizeVal !== undefined ? parseInt(sizeVal) : undefined;
     }
 }
 
 // Unit
 
 export enum Unit { None, Degree, Radian };
-
-//export class MemoryLayout {}
 
 // Value
 
@@ -393,6 +607,30 @@ export class Value {
         const valVal = await dbg.getValue(valStr);
         return valVal !== undefined ? parseFloat(valVal) : undefined;
     }
+
+    async loadMem(buffer: Buffer): Promise<number | undefined> {
+        return this._memory?.numericReader.read(buffer, this._memory.valueOffset);
+    }
+
+    async initMem(dbg: debug.Debugger, variable: Variable): Promise<boolean> {
+        this._memory = undefined;
+        const sizeOf = await dbg.sizeOf(variable.name);
+        if (sizeOf === undefined)
+            return false;
+        const valName = this._name.toString(variable);
+        if (valName === undefined)
+            return false;
+        const offset = await dbg.memberOffset(variable.name, valName);
+        if (offset === undefined || offset >= sizeOf)
+            return false;
+        const numericReader = await debug.numericReader(dbg, valName);
+        if (numericReader === undefined)
+            return false;
+        this._memory = {sizeOf, valueOffset: offset, numericReader};
+        return true;
+    }    
+
+    private _memory: {sizeOf: number; valueOffset: number; numericReader: debug.NumericReader;} | undefined = undefined;
 }
 
 // Base Loader
@@ -401,10 +639,12 @@ export class Loader {
     async load(dbg: debug.Debugger, variable: Variable): Promise<draw.Drawable | undefined> {
         return undefined;
     }
-
-    // async loadMemoryLayout(dbg: debug.Debugger, variable: Variable): Promise<MemoryLayout | undefined> {        
-    //     return undefined;
-    // }
+    async loadMem(dbg: debug.Debugger, buffer: Buffer): Promise<draw.Drawable | undefined> {
+        return undefined;
+    }
+    async initMem(dbg: debug.Debugger, variable: Variable): Promise<boolean> {
+        return false;
+    }
 }
 
 // Containers of drawables
@@ -418,47 +658,76 @@ export class Numbers extends ContainerLoader {
     async load(dbg: debug.Debugger, variable: Variable): Promise<draw.Drawable | undefined> {
         let ys: number[] = [];
 
-        // TEST vvvv
-        // const elStr = this._container.element(variable);
-        // if (elStr !== undefined) {
-        //     const elType = await dbg.getType(elStr);
-        //     if (elType !== undefined) {
-        //         const machineInfo = await dbg.machineInfo();
-        //         // get memory reader for fundamental type
-        //         const ok = await this._container.forEachMemoryBlock(dbg, variable, (buffer: Buffer, offset: number, count: number) => {
-        //             if (elType === 'int') {
-        //                 if (count == 4) {
-        //                     if (machineInfo?.endianness === debug.Endianness.Big)
-        //                         ys.push(buffer.readInt32BE(offset));
-        //                     else if (machineInfo?.endianness === debug.Endianness.Little)
-        //                         ys.push(buffer.readInt32LE(offset));
-        //                 }
-        //                 else if (count == 8) {
-        //                     if (machineInfo?.endianness === debug.Endianness.Big)
-        //                         ys.push(Number(buffer.readBigInt64BE(offset)));
-        //                     else if (machineInfo?.endianness === debug.Endianness.Little)
-        //                         ys.push(Number(buffer.readBigInt64LE(offset)));
-        //                 }
-        //             }
-        //             return true;
-        //         });
-        //     }
-        // }
-        // TEST ^^^^
-        
-        const ok = await this._container.forEachElement(dbg, variable, async (elStr: string) => {
-            const elVal = await dbg.getValue(elStr);
-            if (elVal === undefined)
+        // TEST vvv
+        const addrStr = await dbg.addressStr(variable.name);
+        const sizeOf = await dbg.sizeOf(variable.name);
+        if (addrStr && sizeOf) {
+            const buffer = await dbg.readMemoryBuffer(addrStr, 0, sizeOf);
+            if (buffer) {
+                const test = await this.loadMem(dbg, buffer);
+                const aaa = 10;
+            }
+        }
+        // TEST ^^^
+
+        let memoryComplete = false;
+        if (this._memory !== undefined) {
+            const memoryYs: number[] = [];
+            memoryComplete = await this._container.forEachHybrid(dbg, variable, async elBuf => {
+                const el = this._memory?.numericReader.read(elBuf);
+                if (el === undefined)
+                    return false;
+                memoryYs.push(el);
+                return true;
+            });
+            if (memoryComplete)
+                ys = memoryYs;
+        }
+        if (!memoryComplete) {
+            ys = [];
+            const elementsComplete = await this._container.forEachElement(dbg, variable, async elStr => {
+                const elVal = await dbg.getValue(elStr);
+                if (elVal === undefined)
+                    return false;
+                ys.push(parseFloat(elVal));
+                return true;
+            });
+            if (!elementsComplete)
+                return undefined;
+        }
+        return new draw.Plot(util.indexesArray(ys), ys, draw.System.None);
+    }
+
+    async loadMem(dbg: debug.Debugger, buffer: Buffer): Promise<draw.Drawable | undefined> {
+        if (this._memory === undefined)
+            return undefined;
+        const ys: number[] = [];
+        const complete = await this._container.forEachMem(dbg, buffer, async elBuf => {
+            const el = this._memory?.numericReader.read(elBuf);
+            if (el === undefined)
                 return false;
-            const el = parseFloat(elVal);
             ys.push(el);
             return true;
         });
-        if (! ok)
+        if (!complete)
             return undefined;
-        
         return new draw.Plot(util.indexesArray(ys), ys, draw.System.None);
     }
+
+    async initMem(dbg: debug.Debugger, variable: Variable): Promise<boolean> {
+        this._memory = undefined;
+        const el = this._container.element(variable);
+        if (el === undefined)
+            return false;
+        const numericReader = await debug.numericReader(dbg, el);
+        if (numericReader === undefined)
+            return false;
+        await this._container.initMem(dbg, variable);
+        this._memory = {numericReader};
+        return true;
+    }
+
+    private _memory: {numericReader: debug.NumericReader;} | undefined = undefined;
 }
 
 export class Values extends ContainerLoader {
@@ -467,17 +736,41 @@ export class Values extends ContainerLoader {
     }
     async load(dbg: debug.Debugger, variable: Variable): Promise<draw.Drawable | undefined> {
         let ys: number[] = [];
-        const ok = await this._container.forEachElement(dbg, variable, async (elStr: string) => {
-            const v = new Variable(elStr, this._valueType);
-            const n = await this._value.load(dbg, v);
-            if (n === undefined)
+        const memoryYs: number[] = [];
+        const memoryComplete = await this._container.forEachHybrid(dbg, variable, async elBuf => {
+            const el = await this._value.loadMem(elBuf);
+            if (el === undefined)
                 return false;
-            ys.push(n);
+            memoryYs.push(el);
             return true;
         });
-        if (! ok)
-            return undefined;
+        if (memoryComplete) {
+            ys = memoryYs;
+        } else {
+            const elementsComplete = await this._container.forEachElement(dbg, variable, async elStr => {
+                const v = new Variable(elStr, this._valueType);
+                const n = await this._value.load(dbg, v);
+                if (n === undefined)
+                    return false;
+                ys.push(n);
+                return true;
+            });
+            if (!elementsComplete)
+                return undefined;
+        }
         return new draw.Plot(util.indexesArray(ys), ys, draw.System.None);
+    }
+
+    async initMem(dbg: debug.Debugger, variable: Variable): Promise<boolean> {
+        const elStr = this._container.element(variable);
+        if (elStr === undefined)
+            return false;
+
+        // Container snapshot metadata isn't required for hybrid reads.
+        await this._container.initMem(dbg, variable);
+
+        const v = new Variable(elStr, this._valueType);
+        return this._value.initMem(dbg, v);
     }
 }
 
@@ -488,21 +781,50 @@ export class Points extends ContainerLoader {
     async load(dbg: debug.Debugger, variable: Variable): Promise<draw.Drawable | undefined> {
         let xs: number[] = [];
         let ys: number[] = [];
-        let system = draw.System.None;
-        const ok = await this._container.forEachElement(dbg, variable, async (elStr: string) => {
-            let v = new Variable(elStr, this._pointType);
-            const point = await this._point.load(dbg, v);
-            if (point === undefined)
+        let system: draw.System = draw.System.None;
+        const memoryXs: number[] = [];
+        const memoryYs: number[] = [];
+        let memorySystem: draw.System = system;
+        const memoryComplete = await this._container.forEachHybrid(dbg, variable, async elBuf => {
+            const el = await this._point.loadMem(dbg, elBuf);
+            if (!(el instanceof draw.Point))
                 return false;
-            const p = point as draw.Point;
-            xs.push(p.x)
-            ys.push(p.y);
-            system = p.system;
+            memoryXs.push(el.x);
+            memoryYs.push(el.y);
+            memorySystem = el.system;
             return true;
         });
-        if (! ok)
-            return undefined;
+        if (memoryComplete) {
+            xs = memoryXs;
+            ys = memoryYs;
+            system = memorySystem;
+        } else {
+            const elementsComplete = await this._container.forEachElement(dbg, variable, async elStr => {
+                let v = new Variable(elStr, this._pointType);
+                const point = await this._point.load(dbg, v);
+                if (!(point instanceof draw.Point))
+                    return false;
+                xs.push(point.x)
+                ys.push(point.y);
+                system = point.system;
+                return true;
+            });
+            if (!elementsComplete)
+                return undefined;
+        }
         return new draw.Plot(xs, ys, system);
+    }
+
+    async initMem(dbg: debug.Debugger, variable: Variable): Promise<boolean> {
+        const elStr = this._container.element(variable);
+        if (elStr === undefined)
+            return false;
+
+        // Container snapshot metadata isn't required for hybrid reads.
+        await this._container.initMem(dbg, variable);
+
+        const v = new Variable(elStr, this._pointType);
+        return this._point.initMem(dbg, v);
     }
 }
 
@@ -512,7 +834,7 @@ export class Geometries extends ContainerLoader {
     }
     async load(dbg: debug.Debugger, variable: Variable): Promise<draw.Drawable | undefined> {
         let drawables: draw.Drawable[] = [];
-        const ok = await this._container.forEachElement(dbg, variable, async (elStr: string) => {
+        const complete = await this._container.forEachElement(dbg, variable, async elStr => {
             const v = new Variable(elStr, this._geometryType);
             const d = await this._geometry.load(dbg, v);
             if (d === undefined)
@@ -520,24 +842,48 @@ export class Geometries extends ContainerLoader {
             drawables.push(d);
             return true;
         });
-        if (! ok)
+        if (!complete)
             return undefined;
         return new draw.Drawables(drawables);
     }
+}
+
+export class DynamicGeometries extends ContainerLoader {
+    constructor(private _container: Container) {
+        super();
+    }
+    async load(dbg: debug.Debugger, variable: Variable): Promise<draw.Drawable | undefined> {
+        let drawables: draw.Drawable[] = [];
+        const complete = await this._container.forEachElement(dbg, variable, async elStr => {
+            const elType = await dbg.getRawType(elStr);
+            if (elType === undefined)
+                return false;
+            const v = new Variable(elStr, elType);
+            let elLoad = this._loaders.get(elType);
+            if (elLoad === undefined) {
+                elLoad = await getLoader(dbg, v);
+                if (elLoad === undefined)
+                    return false;
+                this._loaders.set(elType, elLoad);
+            }
+            const d = await elLoad.load(dbg, v);
+            if (d === undefined)
+                return false;
+            drawables.push(d);
+            return true;
+        });
+        if (!complete)
+            return undefined;
+        return new draw.Drawables(drawables);
+    }
+
+    private _loaders: Map<string, Geometry> = new Map<string, Geometry>();
 }
 
 // Geometric primitives
 
 export class Geometry extends Loader {
 }
-
-
-// export class PointMemoryLayout extends MemoryLayout {
-//     constructor(private _xOffset: number, private _xSize: number,
-//                 private _yOffset: number, private _ySize: number) {
-//         super();
-//     }
-// }
 
 export class Point extends Geometry {
     constructor(
@@ -564,34 +910,46 @@ export class Point extends Geometry {
             x *= r2d;
             y *= r2d;
         }
-
-        // TEST vvvv
-        //const test = await this.loadMemoryOffsets(dbg, variable);
-        // TEST ^^^^
-
         return new draw.Point(x, y, this._system);
     }
 
-    // TEST vvvv
-    // async loadMemoryOffsets(dbg: debug.Debugger, variable: Variable): Promise<MemoryLayout | undefined> {
-    //     const addr = await dbg.getAddress(variable.name);
-    //     const size = await dbg.getSize(variable.name);
-    //     const xStr = this._xEval.expression.toString(variable);
-    //     const xAddr = await dbg.getAddress(xStr); // Type could be extracted here from pointer
-    //     const xSize = await dbg.getSize(xStr);
-    //     const xType = await dbg.getType(xStr); // Can type be an alias?
-    //     const yStr = this._yEval.expression.toString(variable);
-    //     const yAddr = await dbg.getAddress(yStr); // Type could be extracted here from pointer
-    //     const ySize = await dbg.getSize(yStr);
-    //     const yType = await dbg.getType(yStr); // Can type be an alias?
-    //     if (addr === undefined || xAddr === undefined || yAddr === undefined || xSize === undefined || ySize === undefined)
-    //         return;
-    //     const offsets = util.smallPositiveOffsets(addr, [xAddr, yAddr]);
-    //     if (offsets === undefined)
-    //         return undefined;
-    //     return new PointMemoryLayout(offsets[0], xSize, offsets[1], ySize);
-    // }
-    // TEST ^^^^
+    async loadMem(dbg: debug.Debugger, buffer: Buffer): Promise<draw.Drawable | undefined> {
+        let x = this._memory?.xNumericReader.read(buffer, this._memory.xOffset);
+        let y = this._memory?.yNumericReader.read(buffer, this._memory.yOffset);
+        if (x === undefined || y === undefined)
+            return undefined;
+        // Convert radians to degrees if needed
+        if (this._unit === Unit.Radian) {
+            const r2d = 180 / Math.PI;
+            x *= r2d;
+            y *= r2d;
+        }
+        return new draw.Point(x, y, this._system);
+    }
+
+    async initMem(dbg: debug.Debugger, variable: Variable): Promise<boolean> {
+        this._memory = undefined;
+        const sizeOf = await dbg.sizeOf(variable.name);
+        if (sizeOf === undefined)
+            return false;
+        const xStr = this._xEval.expression.toString(variable);
+        const yStr = this._yEval.expression.toString(variable);
+        if (xStr === undefined || yStr === undefined)
+            return false;
+        const xOffset = await dbg.memberOffset(variable.name, xStr);
+        const yOffset = await dbg.memberOffset(variable.name, yStr);
+        if (xOffset === undefined || yOffset === undefined
+            || xOffset >= sizeOf || yOffset >= sizeOf)
+            return false;
+        const xNumericReader = await debug.numericReader(dbg, xStr);
+        const yNumericReader = await debug.numericReader(dbg, yStr);
+        if (xNumericReader === undefined || yNumericReader === undefined)
+            return false;
+        this._memory = {sizeOf, xOffset, yOffset, xNumericReader, yNumericReader};
+        return true;
+    }
+
+    private _memory: {sizeOf: number; xOffset: number; yOffset: number; xNumericReader: debug.NumericReader; yNumericReader: debug.NumericReader;} | undefined = undefined;
 }
 
 export class PointsRange extends Geometry {
@@ -603,6 +961,12 @@ export class PointsRange extends Geometry {
         const contStr = this._containerExpr.expression.toString(variable);
         const contVar = new Variable(contStr, this._containerExpr.type);
         return this._pointsLoad.load(dbg, contVar);
+    }
+
+    async initMem(dbg: debug.Debugger, variable: Variable): Promise<boolean> {
+        const contStr = this._containerExpr.expression.toString(variable);
+        const contVar = new Variable(contStr, this._containerExpr.type);
+        return this._pointsLoad.initMem(dbg, contVar);
     }
 }
 
@@ -855,36 +1219,28 @@ export class Polygon extends Geometry {
     private _intLoad: Geometries | undefined = undefined;
 }
 
-export class GeometryCollection extends ContainerLoader {
-    constructor(private _container: Container) {
+export class MultiGeometry extends Geometry {
+    constructor(private _containerExpr: EvaluatedExpression,
+                private _geometriesLoad: Geometries) {
         super();
     }
     async load(dbg: debug.Debugger, variable: Variable): Promise<draw.Drawable | undefined> {
-        let drawables: draw.Drawable[] = [];
-        const ok = await this._container.forEachElement(dbg, variable, async (elStr: string) => {
-            const elType = await dbg.getRawType(elStr);
-            if (elType === undefined)
-                return false;
-            const v = new Variable(elStr, elType);
-            let elLoad = this._loaders.get(elType);
-            if (elLoad === undefined) {
-                elLoad = await getLoader(dbg, v);
-                if (elLoad === undefined)
-                    return false;    
-                this._loaders.set(elType, elLoad);
-            }
-            const d = await elLoad.load(dbg, v);
-            if (d === undefined)
-                return false;
-            drawables.push(d);
-            return true;
-        });
-        if (! ok)
-            return undefined;
-        return new draw.Drawables(drawables);
+        const contStr = this._containerExpr.expression.toString(variable);
+        const contVar = new Variable(contStr, this._containerExpr.type);
+        return this._geometriesLoad.load(dbg, contVar);
     }
+}
 
-    private _loaders: Map<string, Geometry> = new Map<string, Geometry>();
+export class GeometryCollection extends Geometry {
+    constructor(private _containerExpr: EvaluatedExpression,
+                private _dynamicGeometriesLoad: DynamicGeometries) {
+        super();
+    }
+    async load(dbg: debug.Debugger, variable: Variable): Promise<draw.Drawable | undefined> {
+        const contStr = this._containerExpr.expression.toString(variable);
+        const contVar = new Variable(contStr, this._containerExpr.type);
+        return this._dynamicGeometriesLoad.load(dbg, contVar);
+    }
 }
 
 class LanguageTypes {
@@ -1077,6 +1433,7 @@ export class Types {
     private _stringToLanguage(name: string | undefined): debug.Language | undefined {
         switch(name){
             case 'cpp': return debug.Language.Cpp;
+            case 'csharp': return debug.Language.CSharp;
             case 'java': return debug.Language.Java;
             case 'javascript': return debug.Language.JavaScript;
             case 'python': return debug.Language.Python;
@@ -1239,13 +1596,15 @@ export async function getLoader(dbg: debug.Debugger,
                     const contExpr = await evaluateExpression(dbg, variable, entry.linestrings.container.name, entry.linestrings.container.type);
                     if (contExpr) {
                         const contVar = contExpr.variable;
-                        return await getLoader(dbg, contVar, onlyContainers, onlyLinestrings);
+                        const geometriesLoad = await getLoader(dbg, contVar, onlyContainers, onlyLinestrings) as Geometries;
+                        if (geometriesLoad != undefined)
+                            return new MultiGeometry(contExpr, geometriesLoad);
                     }
                 }
                 else {
                     const contLoad: Container | undefined = await _getContainer(dbg, variable, entry.linestrings.container);
                     if (contLoad !== undefined)
-                        return await getElements(dbg, variable, contLoad, onlyLinestrings);
+                        return getElements(dbg, variable, contLoad, onlyLinestrings);
                 }
             }
         }
@@ -1255,13 +1614,15 @@ export async function getLoader(dbg: debug.Debugger,
                     const contExpr = await evaluateExpression(dbg, variable, entry.polygons.container.name, entry.polygons.container.type);
                     if (contExpr) {
                         const contVar = contExpr.variable;
-                        return await getLoader(dbg, contVar, onlyContainers, onlyPolygons);
+                        const geometriesLoad = await getLoader(dbg, contVar, onlyContainers, onlyPolygons) as Geometries;
+                        if (geometriesLoad != undefined)
+                            return new MultiGeometry(contExpr, geometriesLoad);
                     }
                 }
                 else {
                     const contLoad: Container | undefined = await _getContainer(dbg, variable, entry.polygons.container);
                     if (contLoad !== undefined)
-                        return await getElements(dbg, variable, contLoad, onlyPolygons);
+                        return getElements(dbg, variable, contLoad, onlyPolygons);
                 }
             }
         }
@@ -1272,14 +1633,14 @@ export async function getLoader(dbg: debug.Debugger,
                     if (contExpr) {
                         const contVar = contExpr.variable;
                         const contLoad = await getContainer(dbg, contExpr.variable);
-                        if (contLoad)
-                            return new GeometryCollection(contLoad);
+                        if (contLoad !== undefined)
+                            return new GeometryCollection(contExpr, new DynamicGeometries(contLoad));
                     }
                 }
                 else {
                     const contLoad: Container | undefined = await _getContainer(dbg, variable, entry.geometries.container);
                     if (contLoad !== undefined)
-                        return new GeometryCollection(contLoad);
+                        return new DynamicGeometries(contLoad);
                 }
             }
         }
@@ -1349,6 +1710,12 @@ async function _getContainer(dbg: debug.Debugger, variable: Variable, entry: any
         const finish = await evaluateExpression(dbg, variable, entry.darray.finish);
         if (start && finish) {
             return new DArray(start.expression, finish.expression);
+        }
+    } else if (entry.iarray && entry.iarray.element && entry.iarray.size) {
+        const element = await evaluateIndexedExpression(dbg, variable, entry.iarray.element, 0);
+        const size = await evaluateExpression(dbg, variable, entry.iarray.size);
+        if (element && size) {
+            return new IArray(element.expression, size.expression);
         }
     } else if (entry.linkedlist && entry.linkedlist.size && entry.linkedlist.value) {
         if (entry.linkedlist.head && entry.linkedlist.next) {
