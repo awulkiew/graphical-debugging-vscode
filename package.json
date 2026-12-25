@@ -6,7 +6,7 @@
 		"name": "Adam Wulkiewicz"
 	},
 	"engines": {
-		"vscode": "^1.63.1"
+		"vscode": "^1.64.0"
 	},
 	"license": "MIT",
 	"displayName": "Graphical Debugging",
@@ -34,6 +34,7 @@
 	"main": "./out/extension.js",
 	"activationEvents": [
 		"onView:graphicalWatch",
+		"onView:graphicalViewer",
 		"onDebug"
 	],
 	"contributes": {
@@ -41,7 +42,14 @@
 			"debug": [
 				{
 					"id": "graphicalWatch",
-					"name": "Graphical Watch"
+					"name": "Graphical Watch",
+					"icon": "resources/icon.svg"
+				},
+				{
+					"id": "graphicalViewer",
+					"name": "Graphical Viewer",
+					"type": "webview",
+					"icon": "resources/icon.svg"
 				}
 			]
 		},

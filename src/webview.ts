@@ -2,87 +2,63 @@ import * as vscode from 'vscode';
 import * as fs from 'fs';
 import * as path from 'path';
 
-export class Webview {
+export class Webview implements vscode.WebviewViewProvider {
 	constructor(
 		private _context: vscode.ExtensionContext
 	) {}
 
-	showAndPostMessage(data: any) {
-		if (this._panel) {
-			if (! this._panel.visible)
-				this._panel.reveal();
-			this._panel.webview.postMessage(data);
-		} else {
-			let viewColumn: vscode.ViewColumn = vscode.ViewColumn.Nine;
-			for (const group of vscode.window.tabGroups.all) {
-				if (group.tabs.length === 0)
-					viewColumn = group.viewColumn;
+	resolveWebviewView(
+		webviewView: vscode.WebviewView,
+		_context: vscode.WebviewViewResolveContext<unknown>,
+		_token: vscode.CancellationToken
+	): void {
+		this._view = webviewView;
+		this._initialized = false;
+		webviewView.webview.options = {
+			enableScripts: true,
+			localResourceRoots: [vscode.Uri.file(path.join(this._context.extensionPath, 'resources'))]
+		};
+
+		webviewView.onDidDispose(() => {
+			if (this._view === webviewView) {
+				this._view = undefined;
+				this._initialized = false;
 			}
+		});
 
-			this._panel = vscode.window.createWebviewPanel(
-				'graphicalWatchWebview',
-				'Graphical Watch', {
-					viewColumn: viewColumn,
-				  	preserveFocus: true
-				}, {
-					enableScripts: true,
-					localResourceRoots: [vscode.Uri.file(path.join(this._context.extensionPath, 'resources'))]
-				});
-			// this._panel.onDidChangeViewState(
-			// 	(e) => {
-			// 		// TODO: handle hiding and showing again here?
-			// 	},
-			// 	null,
-			// 	this._context.subscriptions);
-			this._panel.onDidDispose(
-				() => {
-					this._panel = undefined;
-				},
-				null,
-				this._context.subscriptions);
-				
-			let initialized = false;
-			this._panel.webview.onDidReceiveMessage(
-				(e: any) => {
-					if (e.initialized && ! initialized) {
-						initialized = true;
-						this._panel?.webview.postMessage(data);
-					}
-				},
-				undefined,
-				this._context.subscriptions
-			);
-
-			const plotlyPath = vscode.Uri.file(
-				path.join(this._context.extensionPath, 'resources', 'plotly-2.18.1.min.js')
-			);
-			const pinnedIconSvg = fs.readFileSync(
-				path.join(this._context.extensionPath, 'resources', 'pinned.svg'),
-				'utf8'
-			);
-			const unpinIconSvg = fs.readFileSync(
-				path.join(this._context.extensionPath, 'resources', 'unpin.svg'),
-				'utf8'
-			);
-			const plotlySrc = this._panel.webview.asWebviewUri(plotlyPath);
-			this._panel.webview.html = this.getWebviewContent(plotlySrc, pinnedIconSvg, unpinIconSvg);
-
-			// Failsafe
-			setTimeout(() => {
-				if (! initialized) {
-					initialized = true;
-					this._panel?.webview.postMessage(data);
+		webviewView.webview.onDidReceiveMessage(
+			(message: { initialized?: boolean }) => {
+				if (message.initialized) {
+					this._initialized = true;
+					this.postLatestMessage();
 				}
-			}, 1000);
-		}
+			}
+		);
+
+		const plotlyPath = vscode.Uri.file(
+			path.join(this._context.extensionPath, 'resources', 'plotly-2.18.1.min.js')
+		);
+		const pinnedIconSvg = fs.readFileSync(
+			path.join(this._context.extensionPath, 'resources', 'pinned.svg'),
+			'utf8'
+		);
+		const unpinIconSvg = fs.readFileSync(
+			path.join(this._context.extensionPath, 'resources', 'unpin.svg'),
+			'utf8'
+		);
+		const plotlySrc = webviewView.webview.asWebviewUri(plotlyPath);
+		webviewView.webview.html = this.getWebviewContent(plotlySrc, pinnedIconSvg, unpinIconSvg);
 	}
 
 	postMessage(data: any) {
-		this._panel?.webview.postMessage(data);
+		this._latestMessage = data;
+		this.postLatestMessage();
 	}
 
-	hide() {
-		this._panel?.dispose();
+	private postLatestMessage() {
+		if (this._view && this._initialized && this._latestMessage !== undefined) {
+			this._view.webview.postMessage(this._latestMessage);
+		}
 	}
 
 	private getWebviewContent(plotlySrc: vscode.Uri, pinnedIconSvg: string, unpinIconSvg: string) {
@@ -216,6 +192,9 @@ export class Webview {
 					</script>
 				</head>
 				<body style="margin:0;padding:0;height:100%;overflow-x:hidden;">
+					<div id="empty-state" style="color:var(--vscode-descriptionForeground);font-family:var(--vscode-font-family);padding:1em;">
+						Add variables in Graphical Watch to visualize them here.
+					</div>
 					<script>
 						function updatePlotButton(plot, state) {
 							let icon = plot.querySelector('.graphicaldebugging-follow-icon');
@@ -273,14 +252,17 @@ export class Webview {
 							});
 						}
 
-						window.addEventListener('resize', () => {
+						function resizePlots() {
 							for (let plot of Array.from(document.body.getElementsByClassName('graphicaldebugging-plot'))) {
 								let state = plotStates.get(plot);
 								if (state && !state.programmatic) {
 									resizePlot(plot, state);
 								}
 							}
-						});
+						}
+
+						window.addEventListener('resize', resizePlots);
+						new ResizeObserver(resizePlots).observe(document.body);
 
 						function attachPlotListener(plot) {
 							if (plotListeners.has(plot)) {
@@ -337,6 +319,8 @@ export class Webview {
 						}
 
 						window.addEventListener('message', event => {
+							document.getElementById('empty-state').style.display =
+								event.data.plots.length === 0 ? 'block' : 'none';
 							let plots = setupPlotElements(event.data.plots.map(plot => plot.system));
 							for (let i = 0 ; i < event.data.plots.length ; ++i) {
 								let plotData = event.data.plots[i];
@@ -383,5 +367,7 @@ export class Webview {
 			</html>`;
 	}
 
-	private _panel: vscode.WebviewPanel | undefined = undefined;
+	private _view: vscode.WebviewView | undefined;
+	private _latestMessage: any;
+	private _initialized = false;
 }

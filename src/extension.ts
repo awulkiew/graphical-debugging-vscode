@@ -129,6 +129,11 @@ export function activate(context: vscode.ExtensionContext) {
 	const debugHelper: Debugger = new Debugger(context);
 	const graphicalWatch: GraphicalWatch = new GraphicalWatch();
 	const webview: Webview = new Webview(context);
+	context.subscriptions.push(vscode.window.registerWebviewViewProvider(
+		'graphicalViewer',
+		webview,
+		{ webviewOptions: { retainContextWhenHidden: true } }
+	));
 
 	// TODO: get variables asynchroniously?
 	
@@ -162,9 +167,7 @@ export function activate(context: vscode.ExtensionContext) {
 		//graphicalWatch.refreshAll();
 
 		const message = prepareMessage(drawableData, vscode.window.activeColorTheme);
-		if (message.plots.length > 0) {
-			webview.showAndPostMessage(message);
-		}
+		webview.postMessage(message);
 
 		// TEST v
 		//let expr2 = await debugHelper.evaluate("&arrd[0]");
@@ -220,7 +223,7 @@ export function activate(context: vscode.ExtensionContext) {
 					e.variable.type = t;
 					graphicalWatch.refresh(e.variable);
 					const message = prepareMessage(drawableData, vscode.window.activeColorTheme);
-					webview.showAndPostMessage(message);
+					webview.postMessage(message);
 				} else {
 					e.variable.type = 'not available';
 					graphicalWatch.refresh(e.variable);
@@ -232,17 +235,14 @@ export function activate(context: vscode.ExtensionContext) {
 				if (i >= 0 && i < drawableData.length) {
 					drawableData.splice(i, 1);
 					++drawableRevision;
-					if (drawableData.length > 0) {
-						const message = prepareMessage(drawableData, vscode.window.activeColorTheme);
-						webview.showAndPostMessage(message);
-					} else {
-						webview.hide();
-					}
+					const message = prepareMessage(drawableData, vscode.window.activeColorTheme);
+					webview.postMessage(message);
 				}
 			}
 		} else if (e.eventType === GraphicalWatchEventType.RemoveAll) {
 			drawableData = [];
-			webview.hide();
+			const message = prepareMessage(drawableData, vscode.window.activeColorTheme);
+			webview.postMessage(message);
 		}
 	});
 

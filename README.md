@@ -20,6 +20,8 @@ You can download this extension from [Visual Studio Marketplace](https://marketp
 1. Place a breakpoint
 2. Start debugging
 3. After clicking + in Graphical Watch write the name of a variable
+4. Open Graphical Viewer in the Debug view
+5. You can move any or both of them to the Secondary Side Bar for more room
 
 #### Supported types
 
