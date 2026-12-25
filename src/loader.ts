@@ -249,9 +249,9 @@ export class Container {
     element(variable: Variable): string | undefined {
         return undefined;
     }
-    async *elements(dbg: debug.Debugger, variable: Variable): AsyncGenerator<string, void, unknown> {}    
-    async *elementsHybrid(dbg: debug.Debugger, variable: Variable): AsyncGenerator<Buffer, void, unknown> {}
-    async *elementsMem(dbg: debug.Debugger, buffer: Buffer): AsyncGenerator<Buffer, void, unknown> {}
+    async forEachElement(dbg: debug.Debugger, variable: Variable, predicate: (element: string) => Promise<boolean>): Promise<boolean> { return false; }
+    async forEachHybrid(dbg: debug.Debugger, variable: Variable, predicate: (element: Buffer) => Promise<boolean>): Promise<boolean> { return false; }
+    async forEachMem(dbg: debug.Debugger, buffer: Buffer, predicate: (element: Buffer) => Promise<boolean>): Promise<boolean> { return false; }
     async initMem(dbg: debug.Debugger, variable: Variable): Promise<boolean> { return false; }
 }
 
@@ -268,66 +268,87 @@ export class ContiguousArray extends ContiguousContainer
         return '(' + this._start.toString(variable) + ')[0]';
     }
 
-    async *elements(dbg: debug.Debugger, variable: Variable): AsyncGenerator<string, void, unknown> {
+    async forEachElement(dbg: debug.Debugger, variable: Variable, predicate: (element: string) => Promise<boolean>): Promise<boolean> {
         const size = await this.size(dbg, variable);
-        if (! (size > 0)) // also handle NaN
-            return;
-        // NOTE: This loop could be done asynchroniously with await Promise.all()
-        //   but an array can potentially store great number of objects so there
-        //   would be great number of promises. And it will not be possible to
-        //   end fast in case of error because the program would wait for all.
+        if (size === undefined || !Number.isSafeInteger(size) || size < 0)
+            return false;
+        // NOTE: Parallelizing with Promise.all() would create a promise for
+        //   every element and prevent early exit on failure.
         for (let i = 0; i < size; ++i) {
             const elStr = '(' + this._start.toString(variable) + ')[' + i.toString() + ']';
-            yield elStr;
+            if (!await predicate(elStr))
+                return false;
         }
+        return true;
     }
 
-    async *elementsHybrid(dbg: debug.Debugger, variable: Variable): AsyncGenerator<Buffer, void, unknown> {
-        let size = await this.size(dbg, variable);
-        let elStr = this.element(variable);
-        let elSizeOf = (elStr ? await dbg.sizeOf(elStr) : 0) ?? 0;
-        let elementsSizeof = size * elSizeOf;
-        if (elementsSizeof > 0)
-        {
-            let startStr = this._start.toString(variable);
-            let startExpr = await dbg.evaluate(startStr);
-		    if (startExpr && startExpr.memoryReference) {
-			    let buffer = await dbg.readMemoryBuffer(startExpr.memoryReference, 0, elementsSizeof);
-                if (buffer !== undefined) {
-                    for (let i = 0 ; i < size ; ++i) {
-                        yield buffer.slice(i * elSizeOf, i * elSizeOf + elSizeOf);
-                    }
-                }
-            }
-        }
+    async forEachHybrid(dbg: debug.Debugger, variable: Variable, predicate: (element: Buffer) => Promise<boolean>): Promise<boolean> {
+        const size = await this.size(dbg, variable);
+        if (size === undefined || !Number.isSafeInteger(size) || size < 0)
+            return false;
+        if (size === 0)
+            return true;
+        const elStr = this.element(variable);
+        if (elStr === undefined)
+            return false;
+        const elSizeOf = await dbg.sizeOf(elStr);
+        if (elSizeOf === undefined || !Number.isSafeInteger(elSizeOf) || elSizeOf <= 0)
+            return false;
+        const byteSize = size * elSizeOf;
+        if (!Number.isSafeInteger(byteSize))
+            return false;
+        const startExpr = await dbg.evaluate(this._start.toString(variable));
+        if (!startExpr?.memoryReference)
+            return false;
+        const buffer = await dbg.readMemoryBuffer(startExpr.memoryReference, 0, byteSize);
+        if (buffer === undefined || buffer.byteLength !== byteSize)
+            return false;
+        return this.forEachBuffer(buffer, size, elSizeOf, predicate);
     }
 
-    protected async size(dbg: debug.Debugger, variable: Variable): Promise<number> { return 0; }
+    protected async size(dbg: debug.Debugger, variable: Variable): Promise<number | undefined> { return undefined; }
 
-    protected async *elementsMemCA(dbg: debug.Debugger, buffer: Buffer, size: number): AsyncGenerator<Buffer, void, unknown> {
+    protected async forEachBuffer(buffer: Buffer, size: number, elemSizeOf: number, predicate: (element: Buffer) => Promise<boolean>): Promise<boolean> {
+        if (!Number.isSafeInteger(size) || size < 0 || !Number.isSafeInteger(elemSizeOf) || elemSizeOf <= 0)
+            return false;
+        const byteSize = size * elemSizeOf;
+        if (!Number.isSafeInteger(byteSize) || buffer.byteLength !== byteSize)
+            return false;
+        for (let i = 0; i < size; ++i) {
+            if (!await predicate(buffer.slice(i * elemSizeOf, (i + 1) * elemSizeOf)))
+                return false;
+        }
+        return true;
+    }
+
+    protected async forEachMemCA(dbg: debug.Debugger, buffer: Buffer, size: number, predicate: (element: Buffer) => Promise<boolean>): Promise<boolean> {
         if (this._memoryCA === undefined)
-            return;
+            return false;
+        if (!Number.isSafeInteger(size) || size < 0)
+            return false;
+        if (size === 0)
+            return true;
         const byteSize = size * this._memoryCA.elemSizeOf;
+        if (!Number.isSafeInteger(byteSize))
+            return false;
         let elemsBuffer: Buffer | undefined = undefined;
         if (this._memoryCA.startReader instanceof debug.PointerReader) {
             const start = this._memoryCA.startReader.read(buffer, this._memoryCA.startOffset);
             if (start === undefined)
-                return;
+                return false;
             const startStr = "0x" + start.toString(16);
             elemsBuffer = await dbg.readMemoryBuffer(startStr, 0, byteSize);
-            if (elemsBuffer === undefined)
-                return;
+            if (elemsBuffer === undefined || elemsBuffer.byteLength !== byteSize)
+                return false;
         }
         // This may not be correct for all languages
         else if (dbg.language() === debug.Language.Cpp) {
             elemsBuffer = buffer.slice(this._memoryCA.startOffset, this._memoryCA.startOffset + byteSize);
         }
         else {
-            return;
+            return false;
         }
-        for (let i = 0 ; i < size ; ++i) {
-            yield elemsBuffer.slice(i * this._memoryCA.elemSizeOf, i * this._memoryCA.elemSizeOf + this._memoryCA.elemSizeOf);
-        }
+        return this.forEachBuffer(elemsBuffer, size, this._memoryCA.elemSizeOf, predicate);
     }
 
     protected async initMemCA(dbg: debug.Debugger, variable: Variable): Promise<boolean> {
@@ -369,34 +390,29 @@ export class Array extends ContiguousArray {
         super(start);
     }
 
-    protected async size(dbg: debug.Debugger, variable: Variable): Promise<number> {
+    protected async size(dbg: debug.Debugger, variable: Variable): Promise<number | undefined> {
         const sizeStr = this._size.toString(variable);
         const sizeNum = Number(sizeStr); // Size can be compile-time constant
-        if (!Number.isNaN(sizeNum)) {
-            return sizeNum.valueOf();
-        }
+        if (!Number.isNaN(sizeNum))
+            return sizeNum;
         const size = await dbg.getValue(sizeStr);
-        return size !== undefined ? parseInt(size) : 0;
+        return size !== undefined ? parseInt(size) : undefined;
     }
 
-    async *elementsMem(dbg: debug.Debugger, buffer: Buffer): AsyncGenerator<Buffer, void, unknown> {
+    async forEachMem(dbg: debug.Debugger, buffer: Buffer, predicate: (element: Buffer) => Promise<boolean>): Promise<boolean> {
         if (this._memory === undefined)
-            return;
-        let size: number | undefined = undefined;
+            return false;
+        let size: number | undefined;
         if (this._memory.sizeReader instanceof debug.NumericReader) {
             size = this._memory.sizeReader.read(buffer, this._memory.sizeOffset);
             if (size === undefined)
-                return;
+                return false;
         }
         else {
-            // The assumption is that compile-time size is the same when initMem is called as when elementsMem
+            // The assumption is that compile-time size is unchanged between initMem and forEachMem.
             size = this._memory.sizeReader;
         }
-
-        // TODO: would it be possible to handle this without await?
-        for await (let elBuf of super.elementsMemCA(dbg, buffer, size)) {
-            yield elBuf;
-        }
+        return this.forEachMemCA(dbg, buffer, size, predicate);
     }
 
     async initMem(dbg: debug.Debugger, variable: Variable): Promise<boolean> {
@@ -431,37 +447,39 @@ export class DArray extends ContiguousArray {
         super(start);
     }
 
-    protected async size(dbg: debug.Debugger, variable: Variable): Promise<number> {
+    protected async size(dbg: debug.Debugger, variable: Variable): Promise<number | undefined> {
         const sizeStr = '(' + this._finish.toString(variable) + ')-(' + this._start.toString(variable) + ')';
         const sizeVal = await dbg.getValue(sizeStr);
-        return sizeVal !== undefined ? parseInt(sizeVal) : 0;
+        return sizeVal !== undefined ? parseInt(sizeVal) : undefined;
     }
 
-    // TODO: use elementsMemCA and initMemCA
+    // TODO: use forEachMemCA and initMemCA
 
-    async *elementsMem(dbg: debug.Debugger, buffer: Buffer): AsyncGenerator<Buffer, void, unknown> {
+    async forEachMem(dbg: debug.Debugger, buffer: Buffer, predicate: (element: Buffer) => Promise<boolean>): Promise<boolean> {
         if (this._memory === undefined)
-            return;
+            return false;
         const start = this._memory.startReader.read(buffer, this._memory.startOffset);
         if (start === undefined)
-            return;
+            return false;
         const finish = this._memory.finishReader.read(buffer, this._memory.finishOffset);
         if (finish === undefined)
-            return;
+            return false;
         const byteSize = (finish - start);
+        if (byteSize < 0n || byteSize > BigInt(Number.MAX_SAFE_INTEGER))
+            return false;
+        if (byteSize === 0n)
+            return true;
+        if (!Number.isSafeInteger(this._memory.elemSizeOf) || this._memory.elemSizeOf <= 0)
+            return false;
         const elemSizeOf = BigInt(this._memory.elemSizeOf);
-        if (byteSize < 0n || byteSize > BigInt(Number.MAX_SAFE_INTEGER)
-            || byteSize % elemSizeOf !== BigInt(0))
-            return;
+        if (byteSize % elemSizeOf !== BigInt(0))
+            return false;
         const size = Number(byteSize / elemSizeOf);
         const startStr = "0x" + start.toString(16);
         const elemsBuffer = await dbg.readMemoryBuffer(startStr, 0, Number(byteSize));
-        if (elemsBuffer === undefined) {
-            return;
-        }
-        for (let i = 0 ; i < size ; ++i) {
-            yield elemsBuffer.slice(i * this._memory.elemSizeOf, i * this._memory.elemSizeOf + this._memory.elemSizeOf);
-        }
+        if (elemsBuffer === undefined || elemsBuffer.byteLength !== Number(byteSize))
+            return false;
+        return this.forEachBuffer(elemsBuffer, size, this._memory.elemSizeOf, predicate);
     }
 
     async initMem(dbg: debug.Debugger, variable: Variable): Promise<boolean> {
@@ -509,29 +527,29 @@ export class IArray extends RandomAccessContainer {
         return this._element.toString(variable, 0);
     }
 
-    async *elements(dbg: debug.Debugger, variable: Variable): AsyncGenerator<string, void, unknown> {
+    async forEachElement(dbg: debug.Debugger, variable: Variable, predicate: (element: string) => Promise<boolean>): Promise<boolean> {
         const size = await this.size(dbg, variable);
-        if (! (size > 0)) // also handle NaN
-            return;
-        // NOTE: This loop could be done asynchroniously with await Promise.all()
-        //   but an array can potentially store great number of objects so there
-        //   would be great number of promises. And it will not be possible to
-        //   end fast in case of error because the program would wait for all.
+        if (size === undefined || !Number.isSafeInteger(size) || size < 0)
+            return false;
+        // NOTE: Parallelizing with Promise.all() would create a promise for
+        //   every element and prevent early exit on failure.
         for (let i = 0; i < size; ++i) {
             const elStr = this._element.toString(variable, i);
-            yield elStr;
+            if (!await predicate(elStr))
+                return false;
         }
+        return true;
     }
 
-    private async size(dbg: debug.Debugger, variable: Variable): Promise<number> {
+    private async size(dbg: debug.Debugger, variable: Variable): Promise<number | undefined> {
         const sizeStr = this._size.toString(variable);
         // TODO: Check if it's possible to parse size at this point
         const sizeVal = await dbg.getValue(sizeStr);
-        return sizeVal !== undefined ? parseInt(sizeVal) : 0;
+        return sizeVal !== undefined ? parseInt(sizeVal) : undefined;
     }
 }
 
-// TODO: Later when direct memory access is implemented allow passing pointers
+// TODO: Support direct memory traversal for linked lists.
 export class LinkedList extends Container {
 
     constructor(
@@ -550,26 +568,28 @@ export class LinkedList extends Container {
         return this._value.toString(headVar);
     }
 
-    async *elements(dbg: debug.Debugger, variable: Variable): AsyncGenerator<string, void, unknown> {
+    async forEachElement(dbg: debug.Debugger, variable: Variable, predicate: (element: string) => Promise<boolean>): Promise<boolean> {
         const size = await this.size(dbg, variable);
-        if (! (size > 0)) // also handle NaN
-            return;
+        if (size === undefined || !Number.isSafeInteger(size) || size < 0)
+            return false;
         
         const headName = '(' + this._head.toString(variable) + ')';
         // TEMP: The original type is used by expression to get Tparams, not the node's type
         let nodeVar = new Variable(headName, variable.type);
         for (let i = 0; i < size; ++i) {
             const elStr = '(' + this._value.toString(nodeVar) + ')';
-            yield elStr;
+            if (!await predicate(elStr))
+                return false;
             nodeVar.name = '(' + this._next.toString(nodeVar) + ')';
         }
+        return true;
     }
 
-    private async size(dbg: debug.Debugger, variable: Variable): Promise<number> {
+    private async size(dbg: debug.Debugger, variable: Variable): Promise<number | undefined> {
         const sizeStr = this._size.toString(variable);
         // TODO: Check if it's possible to parse size at this point
         const sizeVal = await dbg.getValue(sizeStr);
-        return sizeVal !== undefined ? parseInt(sizeVal) : 0;
+        return sizeVal !== undefined ? parseInt(sizeVal) : undefined;
     }
 }
 
@@ -650,26 +670,30 @@ export class Numbers extends ContainerLoader {
         }
         // TEST ^^^
 
-        // Memory read
+        let memoryComplete = false;
         if (this._memory !== undefined) {
-            for await (let elBuf of this._container.elementsHybrid(dbg, variable)) {
-                const el = this._memory.numericReader.read(elBuf);
-                if (el !== undefined) {
-                    ys.push(el);
-                }
-            }
+            const memoryYs: number[] = [];
+            memoryComplete = await this._container.forEachHybrid(dbg, variable, async elBuf => {
+                const el = this._memory?.numericReader.read(elBuf);
+                if (el === undefined)
+                    return false;
+                memoryYs.push(el);
+                return true;
+            });
+            if (memoryComplete)
+                ys = memoryYs;
         }
-        // TODO: should probably check real error
-        if (ys.length == 0)
-        {
-            // Parsing read
-            for await (let elStr of this._container.elements(dbg, variable)) {
+        if (!memoryComplete) {
+            ys = [];
+            const elementsComplete = await this._container.forEachElement(dbg, variable, async elStr => {
                 const elVal = await dbg.getValue(elStr);
                 if (elVal === undefined)
-                    return undefined;
-                const el = parseFloat(elVal);
-                ys.push(el);
-            }
+                    return false;
+                ys.push(parseFloat(elVal));
+                return true;
+            });
+            if (!elementsComplete)
+                return undefined;
         }
         return new draw.Plot(util.indexesArray(ys), ys, draw.System.None);
     }
@@ -677,13 +701,16 @@ export class Numbers extends ContainerLoader {
     async loadMem(dbg: debug.Debugger, buffer: Buffer): Promise<draw.Drawable | undefined> {
         if (this._memory === undefined)
             return undefined;
-        let ys: number[] = [];        
-        for await (let elBuf of this._container.elementsMem(dbg, buffer)) {
-            const el = this._memory.numericReader.read(elBuf);
-            if (el !== undefined) {
-                ys.push(el);
-            }
-        }
+        const ys: number[] = [];
+        const complete = await this._container.forEachMem(dbg, buffer, async elBuf => {
+            const el = this._memory?.numericReader.read(elBuf);
+            if (el === undefined)
+                return false;
+            ys.push(el);
+            return true;
+        });
+        if (!complete)
+            return undefined;
         return new draw.Plot(util.indexesArray(ys), ys, draw.System.None);
     }
 
@@ -709,25 +736,27 @@ export class Values extends ContainerLoader {
     }
     async load(dbg: debug.Debugger, variable: Variable): Promise<draw.Drawable | undefined> {
         let ys: number[] = [];
-        // Memory read
-        if (true) { // TODO: some check of value and container
-            for await (let elBuf of this._container.elementsHybrid(dbg, variable)) {
-                const el = await this._value.loadMem(elBuf);
-                if (el !== undefined) {
-                    ys.push(el);
-                }
-            }
-        }
-        // TODO: should probably check real error
-        if (ys.length == 0)
-        {
-            for await (let elStr of this._container.elements(dbg, variable)) {
+        const memoryYs: number[] = [];
+        const memoryComplete = await this._container.forEachHybrid(dbg, variable, async elBuf => {
+            const el = await this._value.loadMem(elBuf);
+            if (el === undefined)
+                return false;
+            memoryYs.push(el);
+            return true;
+        });
+        if (memoryComplete) {
+            ys = memoryYs;
+        } else {
+            const elementsComplete = await this._container.forEachElement(dbg, variable, async elStr => {
                 const v = new Variable(elStr, this._valueType);
                 const n = await this._value.load(dbg, v);
                 if (n === undefined)
-                    return undefined
+                    return false;
                 ys.push(n);
-            }
+                return true;
+            });
+            if (!elementsComplete)
+                return undefined;
         }
         return new draw.Plot(util.indexesArray(ys), ys, draw.System.None);
     }
@@ -737,12 +766,11 @@ export class Values extends ContainerLoader {
         if (elStr === undefined)
             return false;
 
-        // TODO - this is optional
+        // Container snapshot metadata isn't required for hybrid reads.
         await this._container.initMem(dbg, variable);
 
         const v = new Variable(elStr, this._valueType);
-        // TODO: check result of value's initMem before container initMem call?
-        return this._value.initMem(dbg, v); // TODO - is returning Promise ok?
+        return this._value.initMem(dbg, v);
     }
 }
 
@@ -753,32 +781,36 @@ export class Points extends ContainerLoader {
     async load(dbg: debug.Debugger, variable: Variable): Promise<draw.Drawable | undefined> {
         let xs: number[] = [];
         let ys: number[] = [];
-        let system = draw.System.None;
-        // Memory read
-        if (true) { // TODO: some check of value and container
-            for await (let elBuf of this._container.elementsHybrid(dbg, variable)) {
-                const el = await this._point.loadMem(dbg, elBuf);
-                if (el !== undefined) {
-                    const p = el as draw.Point;
-                    xs.push(p.x)
-                    ys.push(p.y);
-                    system = p.system;
-                }
-            }
-        }
-        // TODO: should probably check real error
-        if (xs.length == 0 || ys.length == 0)
-        {
-            for await (let elStr of this._container.elements(dbg, variable)) {
+        let system: draw.System = draw.System.None;
+        const memoryXs: number[] = [];
+        const memoryYs: number[] = [];
+        let memorySystem: draw.System = system;
+        const memoryComplete = await this._container.forEachHybrid(dbg, variable, async elBuf => {
+            const el = await this._point.loadMem(dbg, elBuf);
+            if (!(el instanceof draw.Point))
+                return false;
+            memoryXs.push(el.x);
+            memoryYs.push(el.y);
+            memorySystem = el.system;
+            return true;
+        });
+        if (memoryComplete) {
+            xs = memoryXs;
+            ys = memoryYs;
+            system = memorySystem;
+        } else {
+            const elementsComplete = await this._container.forEachElement(dbg, variable, async elStr => {
                 let v = new Variable(elStr, this._pointType);
                 const point = await this._point.load(dbg, v);
-                if (point === undefined)
-                    return undefined;
-                const p = point as draw.Point;
-                xs.push(p.x)
-                ys.push(p.y);
-                system = p.system;
-            }
+                if (!(point instanceof draw.Point))
+                    return false;
+                xs.push(point.x)
+                ys.push(point.y);
+                system = point.system;
+                return true;
+            });
+            if (!elementsComplete)
+                return undefined;
         }
         return new draw.Plot(xs, ys, system);
     }
@@ -788,12 +820,11 @@ export class Points extends ContainerLoader {
         if (elStr === undefined)
             return false;
 
-        // TODO - this is optional
+        // Container snapshot metadata isn't required for hybrid reads.
         await this._container.initMem(dbg, variable);
 
-        // TODO: check result of point's initMem before container initMem call?
         const v = new Variable(elStr, this._pointType);
-        return this._point.initMem(dbg, v); // TODO - is returning Promise ok?
+        return this._point.initMem(dbg, v);
     }
 }
 
@@ -803,13 +834,16 @@ export class Geometries extends ContainerLoader {
     }
     async load(dbg: debug.Debugger, variable: Variable): Promise<draw.Drawable | undefined> {
         let drawables: draw.Drawable[] = [];
-        for await (let elStr of this._container.elements(dbg, variable)) {
+        const complete = await this._container.forEachElement(dbg, variable, async elStr => {
             const v = new Variable(elStr, this._geometryType);
             const d = await this._geometry.load(dbg, v);
             if (d === undefined)
-                return undefined;
+                return false;
             drawables.push(d);
-        }
+            return true;
+        });
+        if (!complete)
+            return undefined;
         return new draw.Drawables(drawables);
     }
 }
@@ -820,23 +854,26 @@ export class DynamicGeometries extends ContainerLoader {
     }
     async load(dbg: debug.Debugger, variable: Variable): Promise<draw.Drawable | undefined> {
         let drawables: draw.Drawable[] = [];
-        for await (let elStr of this._container.elements(dbg, variable)) {
+        const complete = await this._container.forEachElement(dbg, variable, async elStr => {
             const elType = await dbg.getRawType(elStr);
             if (elType === undefined)
-                return undefined;
+                return false;
             const v = new Variable(elStr, elType);
             let elLoad = this._loaders.get(elType);
             if (elLoad === undefined) {
                 elLoad = await getLoader(dbg, v);
                 if (elLoad === undefined)
-                    return undefined;    
+                    return false;
                 this._loaders.set(elType, elLoad);
             }
             const d = await elLoad.load(dbg, v);
             if (d === undefined)
-                return undefined;
+                return false;
             drawables.push(d);
-        }
+            return true;
+        });
+        if (!complete)
+            return undefined;
         return new draw.Drawables(drawables);
     }
 
@@ -929,7 +966,7 @@ export class PointsRange extends Geometry {
     async initMem(dbg: debug.Debugger, variable: Variable): Promise<boolean> {
         const contStr = this._containerExpr.expression.toString(variable);
         const contVar = new Variable(contStr, this._containerExpr.type);
-        return this._pointsLoad.initMem(dbg, contVar); // TODO - is returning Promise ok?
+        return this._pointsLoad.initMem(dbg, contVar);
     }
 }
 
