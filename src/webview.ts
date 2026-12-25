@@ -87,7 +87,7 @@ export class Webview {
 
 	private getWebviewContent(plotlySrc: vscode.Uri, pinnedIconSvg: string, unpinIconSvg: string) {
 		return `<!DOCTYPE html>
-				<html lang="en" style="margin:0;padding:0;height:100%;">
+				<html lang="en" style="margin:0;padding:0;height:100%;overflow-x:hidden;">
 				<head>
 					<meta charset="UTF-8">
 					<meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -151,22 +151,38 @@ export class Webview {
 							};
 						};
 
-						function setupPlotElements(count) {
-							let plots = document.body.getElementsByClassName('graphicaldebugging-plot');
-							while (plots.length > 0 && plots.length > count) {
-								let plot = plots[plots.length - 1];
-								plot.parentNode.removeChild(plot);
+						function setupPlotElements(systems) {
+							let plotsBySystem = new Map();
+							for (let plot of Array.from(document.body.getElementsByClassName('graphicaldebugging-plot'))) {
+								let system = plot.getAttribute('data-system');
+								if (!systems.includes(system) || plotsBySystem.has(system)) {
+									plot.remove();
+								} else {
+									plotsBySystem.set(system, plot);
+								}
 							}
-							while (plots.length < count) {
-								let plot = document.createElement("div");
-								plot.setAttribute("class", "graphicaldebugging-plot");
-								document.body.appendChild(plot);
+
+							let plots = systems.map(system => {
+								let plot = plotsBySystem.get(system);
+								if (!plot) {
+									plot = document.createElement("div");
+									plot.setAttribute("class", "graphicaldebugging-plot");
+									plot.setAttribute("data-system", system);
+								}
+								return plot;
+							});
+
+							for (let i = 0; i < plots.length; ++i) {
+								let currentPlot = document.body.getElementsByClassName('graphicaldebugging-plot')[i];
+								if (currentPlot !== plots[i]) {
+									document.body.insertBefore(plots[i], currentPlot || null);
+								}
 							}
 							if (plots.length === 1) {
 								plots[0].setAttribute("style", "margin:0;padding:0;width:100%;height:100%;");
 							} else if (plots.length > 1) {
 								for (let plot of plots) {
-									plot.setAttribute("style", "margin:0;padding:0;width:100vw;height:100vw;");
+									plot.setAttribute("style", "margin:0;padding:0;width:100%;height:100vw;");
 								}
 							}
 							return plots;
@@ -194,12 +210,12 @@ export class Webview {
 							}],
 							modeBarButtonsToRemove: ['select', 'lasso', 'resetScale', 'toImage', 'sendDataToCloud'],
 							displaylogo: false,
-							responsive: true,
+							responsive: false,
 							scrollZoom: true
 						};
 					</script>
 				</head>
-				<body style="margin:0;padding:0;height:100%;">
+				<body style="margin:0;padding:0;height:100%;overflow-x:hidden;">
 					<script>
 						function updatePlotButton(plot, state) {
 							let icon = plot.querySelector('.graphicaldebugging-follow-icon');
@@ -236,14 +252,35 @@ export class Webview {
 
 							state.programmatic = true;
 							let renderToken = ++state.renderToken;
-							Plotly.react(plot, plotData.traces, layout, config).then(() => {
+							return Plotly.react(plot, plotData.traces, layout, config).then(() => {
+								attachPlotListener(plot);
+								updatePlotButton(plot, state);
+								return resizePlot(plot, state);
+							}).then(() => {
 								if (state.renderToken === renderToken) {
 									state.programmatic = false;
 								}
-								attachPlotListener(plot);
-								updatePlotButton(plot, state);
 							});
 						}
+
+						function resizePlot(plot, state) {
+							let resizeToken = ++state.resizeToken;
+							state.resizing = true;
+							return Plotly.Plots.resize(plot).then(() => {
+								if (state.resizeToken === resizeToken) {
+									state.resizing = false;
+								}
+							});
+						}
+
+						window.addEventListener('resize', () => {
+							for (let plot of Array.from(document.body.getElementsByClassName('graphicaldebugging-plot'))) {
+								let state = plotStates.get(plot);
+								if (state && !state.programmatic) {
+									resizePlot(plot, state);
+								}
+							}
+						});
 
 						function attachPlotListener(plot) {
 							if (plotListeners.has(plot)) {
@@ -252,7 +289,7 @@ export class Webview {
 							plotListeners.add(plot);
 							plot.on('plotly_relayout', eventData => {
 								let state = plotStates.get(plot);
-								if (!state || state.programmatic) {
+								if (!state || state.programmatic || state.resizing) {
 									return;
 								}
 								if (isPlotReset(state.plotData.system, eventData)) {
@@ -300,7 +337,7 @@ export class Webview {
 						}
 
 						window.addEventListener('message', event => {
-							let plots = setupPlotElements(event.data.plots.length);
+							let plots = setupPlotElements(event.data.plots.map(plot => plot.system));
 							for (let i = 0 ; i < event.data.plots.length ; ++i) {
 								let plotData = event.data.plots[i];
 								let baseRevision = plotData.system + ':' + event.data.projection;
@@ -314,6 +351,7 @@ export class Webview {
 										revision: baseRevision + ':follow:' + event.data.revision + ':0',
 										longitude: plotData.lonmid,
 										renderToken: 0,
+										resizeToken: 0,
 										programmatic: false
 									};
 									plotStates.set(plots[i], plotState);

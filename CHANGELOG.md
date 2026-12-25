@@ -7,6 +7,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ## [Unreleased]
 ### Added
 - Follow or hold the plot view as geometries change during debugging
+### Fixed
+- Various webview and chart issues
 ### Known issues
 - The visualization is not shown after hiding the webview with another window and showing it again
 
