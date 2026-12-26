@@ -208,8 +208,8 @@ export class Webview implements vscode.WebviewViewProvider {
 								modebar.insertBefore(group, modebar.firstChild);
 							}
 							button.classList.add('graphicaldebugging-follow-button');
-							button.setAttribute('aria-label', state.follow ? 'Hold view' : 'Follow geometry');
-							button.setAttribute('data-title', state.follow ? 'Hold view' : 'Follow geometry');
+							button.setAttribute('aria-label', state.follow ? 'Hold view' : 'Auto-adjust view');
+							button.setAttribute('data-title', state.follow ? 'Hold view' : 'Auto-adjust view');
 							icon.querySelector('path').setAttribute(
 								'd',
 								state.follow ? unpinIconPath : pinnedIconPath
