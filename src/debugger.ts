@@ -1,6 +1,6 @@
 import * as vscode from 'vscode';
 import * as util from './util'
-import { DebugProtocol } from 'vscode-debugprotocol';
+import { DebugProtocol } from '@vscode/debugprotocol';
 
 export enum Language { Cpp, CSharp, Java, JavaScript, Python, Ruby };
 
