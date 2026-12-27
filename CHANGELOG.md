@@ -4,14 +4,13 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
-## [Unreleased]
+## [0.11.0]
 ### Added
 - Follow or hold the plot view as geometries change during debugging
 - Memory-based loading for supported C++ contiguous containers
+- Add Graphical Viewer to the dockable Debug view
 ### Fixed
 - Various webview and chart issues
-### Known issues
-- The visualization is not shown after hiding the webview with another window and showing it again
 
 ## [0.10.0]
 ### Added
