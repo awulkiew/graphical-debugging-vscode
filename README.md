@@ -21,7 +21,12 @@ You can download this extension from [Visual Studio Marketplace](https://marketp
 2. Start debugging
 3. Select the Graphical Debugging icon in the Activity Bar
 4. After clicking + in Graphical Watch, enter the name of a variable
-5. You can move Graphical Watch, Graphical Viewer, or both to the Run and Debug container or the Secondary Side Bar
+
+#### Customizing the layout
+
+You can move Graphical Watch, Graphical Viewer, or both to the Run and Debug container or the Secondary Side Bar.
+
+![Graphical Debugging](resources/extension2.png)
 
 #### Supported types
 
