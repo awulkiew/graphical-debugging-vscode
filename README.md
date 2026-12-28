@@ -7,7 +7,7 @@
 ![License](https://img.shields.io/github/license/awulkiew/graphical-debugging-vscode.svg)
 [![Donate](https://img.shields.io/badge/Donate-_-yellow.svg)](https://awulkiew.github.io/donate)
 
-This extension allows to display graphical representation of variables during debugging.
+This extension displays graphical representations of variables during debugging.
 
 ![Graphical Debugging](resources/extension.png)
 
@@ -19,9 +19,9 @@ You can download this extension from [Visual Studio Marketplace](https://marketp
 
 1. Place a breakpoint
 2. Start debugging
-3. Open Graphical Debugging from Activity Bar
-4. After clicking + in Graphical Watch write the name of a variable
-5. You can move either view to the Run and Debug container or the Secondary Side Bar
+3. Select the Graphical Debugging icon in the Activity Bar
+4. After clicking + in Graphical Watch, enter the name of a variable
+5. You can move Graphical Watch, Graphical Viewer, or both to the Run and Debug container or the Secondary Side Bar
 
 #### Supported types
 
