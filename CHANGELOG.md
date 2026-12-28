@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ### Added
 - Follow or hold the plot view as geometries change during debugging
 - Memory-based loading for supported C++ contiguous containers
-- Add Graphical Viewer to the dockable Debug view
+- Add a dedicated Graphical Debugging activity view for Graphical Watch and Graphical Viewer
 ### Fixed
 - Various webview and chart issues
 

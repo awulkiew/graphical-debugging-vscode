@@ -73,8 +73,17 @@
 		"onDebug"
 	],
 	"contributes": {
+		"viewsContainers": {
+			"activitybar": [
+				{
+					"id": "graphicalDebugging",
+					"title": "Graphical Debugging",
+					"icon": "resources/icon.svg"
+				}
+			]
+		},
 		"views": {
-			"debug": [
+			"graphicalDebugging": [
 				{
 					"id": "graphicalWatch",
 					"name": "Graphical Watch",
