@@ -124,6 +124,9 @@ export class Debugger {
                     this.sessionInfo = new SessionInfo(item.session, item.threadId, item.frameId);
                     this._onStopped.fire();
                 }
+                else {
+                    this._setUnavailable();
+                }
             })
         );
     }
