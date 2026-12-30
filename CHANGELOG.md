@@ -6,10 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [0.11.0]
 ### Added
-- Follow or hold the plot view as geometries change during debugging
+- Update visualizations when the active stack frame changes (thanks to Marcel Jacobse)
 - Memory-based loading for supported C++ contiguous containers
+- Follow or hold the plot view as geometries change during debugging
 - Add a dedicated Graphical Debugging activity view for Graphical Watch and Graphical Viewer
 ### Fixed
+- Fix GDB type alias unrolling for types in anonymous namespaces (thanks to Marcel Jacobse)
 - Various webview and chart issues
 
 ## [0.10.0]
