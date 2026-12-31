@@ -4,6 +4,7 @@ import * as assert from 'assert';
 // as well as import your extension to test it
 import * as vscode from 'vscode';
 import { generatedColor, isLightTheme } from '../../colors';
+import { GraphicalWatchVariable } from '../../graphicalwatch';
 // import * as myExtension from '../../extension';
 
 suite('Extension Test Suite', () => {
@@ -42,5 +43,20 @@ suite('Extension Test Suite', () => {
 		assert.strictEqual(isLightTheme(vscode.ColorThemeKind.HighContrastLight), true);
 		assert.strictEqual(isLightTheme(vscode.ColorThemeKind.Dark), false);
 		assert.strictEqual(isLightTheme(vscode.ColorThemeKind.HighContrast), false);
+	});
+
+	test('shows the action available for the checkbox state', () => {
+		const item = new GraphicalWatchVariable('variable', 0);
+
+		assert.deepStrictEqual(item.checkboxState, {
+			state: vscode.TreeItemCheckboxState.Checked,
+			tooltip: 'Disable'
+		});
+
+		item.enabled = false;
+		assert.deepStrictEqual(item.checkboxState, {
+			state: vscode.TreeItemCheckboxState.Unchecked,
+			tooltip: 'Enable'
+		});
 	});
 });

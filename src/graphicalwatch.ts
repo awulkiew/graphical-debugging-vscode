@@ -7,7 +7,7 @@ export class GraphicalWatchVariable extends vscode.TreeItem {
 		this.description = '';
 		this.tooltip = '';
 		this.contextValue = 'watchVariable';
-		this.checkboxState = vscode.TreeItemCheckboxState.Checked;
+		this.setCheckboxState(vscode.TreeItemCheckboxState.Checked);
 
 		this.color = color;
 		this.refreshColorIcon();
@@ -17,11 +17,24 @@ export class GraphicalWatchVariable extends vscode.TreeItem {
 	set name(n : string) { this.label = n; }
 	get type(): string { return this.description as string; }
 	set type(t : string) { this.description = t; this.tooltip = t; }
-	get enabled(): boolean { return this.checkboxState === vscode.TreeItemCheckboxState.Checked; }
+	get enabled(): boolean {
+		const state = this.checkboxState;
+		return (typeof state === 'object' ? state.state : state) === vscode.TreeItemCheckboxState.Checked;
+	}
+	set enabled(enabled: boolean) {
+		this.setCheckboxState(enabled ? vscode.TreeItemCheckboxState.Checked : vscode.TreeItemCheckboxState.Unchecked);
+	}
 	get customColor(): string | undefined { return this._customColor; }
 	set customColor(color: string | undefined) {
 		this._customColor = color;
 		this.refreshColorIcon();
+	}
+
+	private setCheckboxState(state: vscode.TreeItemCheckboxState): void {
+		this.checkboxState = {
+			state,
+			tooltip: state === vscode.TreeItemCheckboxState.Checked ? 'Disable' : 'Enable'
+		};
 	}
 
 	private refreshColorIcon() {
@@ -84,7 +97,7 @@ export class GraphicalWatchProvider implements vscode.TreeDataProvider<Graphical
 
 	toggle(item: GraphicalWatchVariable, state: vscode.TreeItemCheckboxState): void {
 		if (this._variables.indexOf(item) >= 0) {
-			item.checkboxState = state;
+			item.enabled = state === vscode.TreeItemCheckboxState.Checked;
 			this._onDidChangeTreeData.fire(item);
 			this._onChange.fire(new GraphicalWatchEventData(GraphicalWatchEventType.Toggle, item));
 		}
