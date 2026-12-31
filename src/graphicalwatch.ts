@@ -30,6 +30,7 @@ export class GraphicalWatchVariable extends vscode.TreeItem {
 		this.description = '';
 		this.tooltip = '';
 		this.contextValue = 'watchVariable';
+		this.checkboxState = vscode.TreeItemCheckboxState.Checked;
 
 		this.color = color;
 		const colorStr = 'color' + (color >= 0 ? color.toString() : '') + '.svg';
@@ -43,12 +44,13 @@ export class GraphicalWatchVariable extends vscode.TreeItem {
 	set name(n : string) { this.label = n; }
 	get type(): string { return this.description as string; }
 	set type(t : string) { this.description = t; this.tooltip = t; }
+	get enabled(): boolean { return this.checkboxState === vscode.TreeItemCheckboxState.Checked; }
 	readonly color: number = -1;
 }
 
 type TreeDataEventParameter = GraphicalWatchVariable | undefined | null | void;
 
-export enum GraphicalWatchEventType { Add, Edit, Remove, RemoveAll };
+export enum GraphicalWatchEventType { Add, Edit, Toggle, Remove, RemoveAll };
 
 export class GraphicalWatchEventData {
 	constructor(
@@ -87,6 +89,14 @@ export class GraphicalWatchProvider implements vscode.TreeDataProvider<Graphical
 				this._onChange.fire(new GraphicalWatchEventData(GraphicalWatchEventType.Edit, item));
 			}
 		});
+	}
+
+	toggle(item: GraphicalWatchVariable, state: vscode.TreeItemCheckboxState): void {
+		if (this._variables.indexOf(item) >= 0) {
+			item.checkboxState = state;
+			this._onDidChangeTreeData.fire(item);
+			this._onChange.fire(new GraphicalWatchEventData(GraphicalWatchEventType.Toggle, item));
+		}
 	}
 
 	remove(item: GraphicalWatchVariable): void {
@@ -136,6 +146,11 @@ export class GraphicalWatch {
 	constructor() {
 		this.provider = new GraphicalWatchProvider();
 		this.treeView = vscode.window.createTreeView('graphicalWatch', { treeDataProvider: this.provider });
+		this.treeView.onDidChangeCheckboxState(({ items }) => {
+			for (const [item, state] of items) {
+				this.provider.toggle(item, state);
+			}
+		});
 		vscode.commands.registerCommand('graphicalWatch.add', () => this.provider.add());
 		vscode.commands.registerCommand('graphicalWatch.removeAll', () => this.provider.removeAll());
 		vscode.commands.registerCommand('graphicalWatch.edit', (item: GraphicalWatchVariable) => this.provider.edit(item));

@@ -134,6 +134,11 @@ export function activate(context: vscode.ExtensionContext) {
 		webview,
 		{ webviewOptions: { retainContextWhenHidden: true } }
 	));
+	const postDrawableData = () => {
+		++drawableRevision;
+		const message = prepareMessage(drawableData, vscode.window.activeColorTheme);
+		webview.postMessage(message);
+	};
 
 	// TODO: get variables asynchroniously?
 	
@@ -149,25 +154,28 @@ export function activate(context: vscode.ExtensionContext) {
 		// }
 		// TEST ^
 
-		if (graphicalWatch.variables.length > 0)
+		if (graphicalWatch.variables.some(variable => variable.enabled))
 			load.types.update(debugHelper);
 
-		for (let variable of graphicalWatch.variables)
-			variable.type = 'loading...';
+		for (let variable of graphicalWatch.variables) {
+			if (variable.enabled)
+				variable.type = 'loading...';
+		}
 		graphicalWatch.refreshAll();
 
-		drawableData = [];
-		for (let variable of graphicalWatch.variables) {
+		drawableData = graphicalWatch.variables.map(variable => draw.PlotlyData.empty(variable.color));
+		for (let i = 0; i < graphicalWatch.variables.length; ++i) {
+			const variable = graphicalWatch.variables[i];
+			if (!variable.enabled)
+				continue;
 			const [t, d] = await handleVariable(debugHelper, variable);
-			drawableData.push(d);
+			if (variable.enabled && graphicalWatch.variables[i] === variable)
+				drawableData[i] = d;
 			variable.type = t;
 			graphicalWatch.refresh(variable);
 		}
-		++drawableRevision;
-		//graphicalWatch.refreshAll();
 
-		const message = prepareMessage(drawableData, vscode.window.activeColorTheme);
-		webview.postMessage(message);
+		postDrawableData();
 
 		// TEST v
 		//let expr2 = await debugHelper.evaluate("&arrd[0]");
@@ -204,45 +212,55 @@ export function activate(context: vscode.ExtensionContext) {
 
 	graphicalWatch.onChange(async (e: GraphicalWatchEventData) => {
 		if (e.eventType === GraphicalWatchEventType.Add
-			|| e.eventType === GraphicalWatchEventType.Edit) {
-			if (e.variable !== undefined) {
-				if (debugHelper.isStopped()) {
-					load.types.update(debugHelper);
-					e.variable.type = 'loading...';
-					graphicalWatch.refresh(e.variable);
-					const [t, d] = await handleVariable(debugHelper, e.variable);
-					if (e.eventType === GraphicalWatchEventType.Add) {
-						drawableData.push(d);
-					} else {
-						const i = graphicalWatch.variables.indexOf(e.variable);
-						if (i >= 0 && i < drawableData.length) {
-							drawableData[i] = d;
-						}
-					}
-					++drawableRevision;
-					e.variable.type = t;
-					graphicalWatch.refresh(e.variable);
-					const message = prepareMessage(drawableData, vscode.window.activeColorTheme);
-					webview.postMessage(message);
-				} else {
+			|| e.eventType === GraphicalWatchEventType.Edit
+			|| e.eventType === GraphicalWatchEventType.Toggle) {
+
+			if (e.variable === undefined) {
+				return;
+			}
+
+			if (e.eventType === GraphicalWatchEventType.Add) {
+				drawableData.push(draw.PlotlyData.empty(e.variable.color));
+			}
+			const index = graphicalWatch.variables.indexOf(e.variable);
+			if (index < 0) {
+				return;
+			}
+
+			const isToggled = e.eventType === GraphicalWatchEventType.Toggle;
+			const isStopped = debugHelper.isStopped();
+			const shouldLoad = e.variable.enabled && isStopped;
+			if (!e.variable.enabled) {
+				drawableData[index] = draw.PlotlyData.empty(e.variable.color);
+				e.variable.type = 'not available';
+			} else if (shouldLoad) {
+				load.types.update(debugHelper);
+				e.variable.type = 'loading...';
+				graphicalWatch.refresh(e.variable);
+				const [type, data] = await handleVariable(debugHelper, e.variable);
+				drawableData[index] = data;
+				e.variable.type = type;
+			} else if (!isToggled) {
+				if (!isStopped) {
 					e.variable.type = 'not available';
-					graphicalWatch.refresh(e.variable);
 				}
+			}
+			graphicalWatch.refresh(e.variable);
+
+			if (isToggled || shouldLoad) {
+				postDrawableData();
 			}
 		} else if (e.eventType === GraphicalWatchEventType.Remove) {
 			if (e.variable) {
 				const i = graphicalWatch.variables.indexOf(e.variable);
 				if (i >= 0 && i < drawableData.length) {
 					drawableData.splice(i, 1);
-					++drawableRevision;
-					const message = prepareMessage(drawableData, vscode.window.activeColorTheme);
-					webview.postMessage(message);
+					postDrawableData();
 				}
 			}
 		} else if (e.eventType === GraphicalWatchEventType.RemoveAll) {
 			drawableData = [];
-			const message = prepareMessage(drawableData, vscode.window.activeColorTheme);
-			webview.postMessage(message);
+			postDrawableData();
 		}
 	});
 
