@@ -7,15 +7,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ## [0.11.0]
 ### Added
 - Update visualizations when the active stack frame changes (thanks to Marcel Jacobse)
-- Memory-based loading for supported C++ contiguous containers
+- Load supported C++ contiguous containers directly from memory
 - Follow or hold the plot view as geometries change during debugging
 - Add a dedicated Graphical Debugging activity view for Graphical Watch and Graphical Viewer
 - Enable or disable individual variables in Graphical Watch
-- Change variable colors in Graphical Watch.
+- Change variable colors in Graphical Watch
+- Add variables to Graphical Watch from the editor context menu
 ### Fixed
 - Fix GDB type alias unrolling for types in anonymous namespaces (thanks to Marcel Jacobse)
 - Various webview and chart issues
-- Use matching color palettes for light and dark high-contrast themes.
+- Use matching color palettes for light and dark high-contrast themes
 
 ## [0.10.0]
 ### Added
