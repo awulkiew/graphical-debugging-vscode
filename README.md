@@ -20,9 +20,11 @@ You can download this extension from [Visual Studio Marketplace](https://marketp
 1. Place a breakpoint
 2. Start debugging
 3. Select the Graphical Debugging icon in the Activity Bar
-4. After clicking + in Graphical Watch, enter the name of a variable
+4. Click + in Graphical Watch and enter the name of a variable
 
-#### Customizing the layout
+#### Customization
+
+A variable’s visualization can be disabled, and its color can be changed.
 
 You can move Graphical Watch, Graphical Viewer, or both to the Run and Debug container or the Secondary Side Bar.
 

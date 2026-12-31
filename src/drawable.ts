@@ -14,14 +14,13 @@ export class PlotlyData {
     constructor(
         public traces: any[],
         public system: System,
-        public lonInterval: util.LonInterval,
-        public colorId: number)
+        public lonInterval: util.LonInterval)
     {}
 
     public directions: DirectionMarker[] = [];
 
-    static empty(colorId: number) {
-        return new PlotlyData([], System.None, new util.LonInterval(0, 0), colorId);
+    static empty() {
+        return new PlotlyData([], System.None, new util.LonInterval(0, 0));
     }
 }
 
@@ -48,8 +47,8 @@ function direction(xs: number[], ys: number[], reversed: boolean, system: System
 }
 
 export class Drawable {
-    toPlotly(colorId: number): PlotlyData {
-        return PlotlyData.empty(colorId);
+    toPlotly(): PlotlyData {
+        return PlotlyData.empty();
     }
 };
 
@@ -63,8 +62,8 @@ export class Plot extends Drawable {
         public plotStyle: PlotStyle = PlotStyle.LinesAndMarkers) {
         super();
     }
-    toPlotly(colorId: number): PlotlyData {
-        let result = PlotlyData.empty(colorId);
+    toPlotly(): PlotlyData {
+        let result = PlotlyData.empty();
         result.system = this.system;
         if (this.ys.length > 0) {
             let trace = createTrace(this.xs, this.ys, this.system);
@@ -100,11 +99,11 @@ export class Drawables extends Drawable {
     constructor(public readonly drawables: Drawable[]) {
         super();
     }
-    toPlotly(colorId: number): PlotlyData {
-        let result = PlotlyData.empty(colorId);
+    toPlotly(): PlotlyData {
+        let result = PlotlyData.empty();
         let intervals: util.LonInterval[] = [];
         for (let drawable of this.drawables) {
-            const data = drawable.toPlotly(colorId);
+            const data = drawable.toPlotly();
             if (result.system === System.None)
                 result.system = data.system;
             for (const trace of data.traces)
@@ -128,7 +127,7 @@ export class Point extends Geometry {
         public readonly system: System) {
         super();
     }
-    toPlotly(colorId: number): PlotlyData {
+    toPlotly(): PlotlyData {
         const trace = this.system !== System.Geographic
             ? {
                 x: [this.x],
@@ -141,7 +140,7 @@ export class Point extends Geometry {
                 type: "scattergeo",
                 mode: "markers"
             };
-        return new PlotlyData([trace], this.system, new util.LonInterval(this.x, this.x), colorId);
+        return new PlotlyData([trace], this.system, new util.LonInterval(this.x, this.x));
     }
 }
 
@@ -166,8 +165,8 @@ export class Ring extends Drawable {
             this.ys.reverse();
         }
     }
-    toPlotly(colorId: number): PlotlyData {
-        let result = PlotlyData.empty(colorId);
+    toPlotly(): PlotlyData {
+        let result = PlotlyData.empty();
         result.system = this.system;
         result.traces = [
             this.system !== System.Geographic
@@ -203,12 +202,12 @@ export class Polygon extends Drawable {
         public readonly interiorRings: Ring[] = []) {
         super();
     }
-    toPlotly(colorId: number): PlotlyData {
+    toPlotly(): PlotlyData {
         // TODO: CW polygons are required for scattergeo
-        let result = this.exteriorRing.toPlotly(colorId);
+        let result = this.exteriorRing.toPlotly();
         if (result.system !== System.Geographic) {
             for (let interiorRing of this.interiorRings) {
-                const d = interiorRing.toPlotly(colorId);
+                const d = interiorRing.toPlotly();
                 result.traces[0].x.push(null);
                 result.traces[0].y.push(null);
                 result.traces[0].x = result.traces[0].x.concat(d.traces[0].x);
@@ -226,7 +225,7 @@ export class Polygon extends Drawable {
             result.traces[1].mode = 'lines';
             let closeHoles = false;
             for (let interiorRing of this.interiorRings) {
-                const d = interiorRing.toPlotly(colorId);
+                const d = interiorRing.toPlotly();
                 result.traces[0].lon.push(result.traces[0].lon[0]);
                 result.traces[0].lat.push(result.traces[0].lat[0]);
                 result.traces[0].lon = result.traces[0].lon.concat(d.traces[0].lon);

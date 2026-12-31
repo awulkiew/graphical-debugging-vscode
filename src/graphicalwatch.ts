@@ -1,28 +1,5 @@
-import * as path from 'path';
 import * as vscode from 'vscode';
-
-export class Colors {
-	pull(): number {
-		for (let i = 0 ; i < this.colors.length ; ++i) {
-			if (this.colors[i]) {
-				this.colors[i] = false;
-				return i;
-			}
-		}
-		return -1;
-	}
-
-	push(i : number) {
-		if (i >= 0 && i < this.colors.length)
-			this.colors[i] = true;
-	}
-
-	reset() {
-		this.colors = Array(12).fill(true);
-	}
-
-	private colors: boolean[] = Array(12).fill(true);
-}
+import { chooseColor, colorIcon, Colors, generatedColor } from './colors';
 
 export class GraphicalWatchVariable extends vscode.TreeItem {
 	constructor(name: string, color: number) {
@@ -33,11 +10,7 @@ export class GraphicalWatchVariable extends vscode.TreeItem {
 		this.checkboxState = vscode.TreeItemCheckboxState.Checked;
 
 		this.color = color;
-		const colorStr = 'color' + (color >= 0 ? color.toString() : '') + '.svg';
-		this.iconPath = {
-			light: path.join(__filename, '..', '..', 'resources', 'light', colorStr),
-			dark: path.join(__filename, '..', '..', 'resources', 'dark', colorStr)
-		};
+		this.refreshColorIcon();
 	}
 
 	get name(): string { return this.label as string; }
@@ -45,12 +18,26 @@ export class GraphicalWatchVariable extends vscode.TreeItem {
 	get type(): string { return this.description as string; }
 	set type(t : string) { this.description = t; this.tooltip = t; }
 	get enabled(): boolean { return this.checkboxState === vscode.TreeItemCheckboxState.Checked; }
+	get customColor(): string | undefined { return this._customColor; }
+	set customColor(color: string | undefined) {
+		this._customColor = color;
+		this.refreshColorIcon();
+	}
+
+	private refreshColorIcon() {
+		this.iconPath = {
+			light: vscode.Uri.parse(colorIcon(this._customColor || generatedColor(this.color, true))),
+			dark: vscode.Uri.parse(colorIcon(this._customColor || generatedColor(this.color, false)))
+		};
+	}
+
+	private _customColor: string | undefined;
 	readonly color: number = -1;
 }
 
 type TreeDataEventParameter = GraphicalWatchVariable | undefined | null | void;
 
-export enum GraphicalWatchEventType { Add, Edit, Toggle, Remove, RemoveAll };
+export enum GraphicalWatchEventType { Add, Edit, Toggle, Color, Remove, RemoveAll };
 
 export class GraphicalWatchEventData {
 	constructor(
@@ -97,6 +84,22 @@ export class GraphicalWatchProvider implements vscode.TreeDataProvider<Graphical
 			this._onDidChangeTreeData.fire(item);
 			this._onChange.fire(new GraphicalWatchEventData(GraphicalWatchEventType.Toggle, item));
 		}
+	}
+
+	changeColor(item: GraphicalWatchVariable): void {
+		if (this._variables.indexOf(item) < 0)
+			return;
+
+		chooseColor(item.color, item.customColor).then(selection => {
+			if (selection !== undefined)
+				this.setColor(item, selection.color);
+		});
+	}
+
+	private setColor(item: GraphicalWatchVariable, color: string | undefined): void {
+		item.customColor = color;
+		this._onDidChangeTreeData.fire(item);
+		this._onChange.fire(new GraphicalWatchEventData(GraphicalWatchEventType.Color, item));
 	}
 
 	remove(item: GraphicalWatchVariable): void {
@@ -154,6 +157,7 @@ export class GraphicalWatch {
 		vscode.commands.registerCommand('graphicalWatch.add', () => this.provider.add());
 		vscode.commands.registerCommand('graphicalWatch.removeAll', () => this.provider.removeAll());
 		vscode.commands.registerCommand('graphicalWatch.edit', (item: GraphicalWatchVariable) => this.provider.edit(item));
+		vscode.commands.registerCommand('graphicalWatch.changeColor', (item: GraphicalWatchVariable) => this.provider.changeColor(item));
 		vscode.commands.registerCommand('graphicalWatch.remove', (item: GraphicalWatchVariable) => this.provider.remove(item));
 	}
 

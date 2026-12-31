@@ -1,7 +1,7 @@
 import { GraphicalWatch, GraphicalWatchEventData, GraphicalWatchEventType, GraphicalWatchVariable } from './graphicalwatch';
 import { Debugger, Endianness, Language } from './debugger';
 import { Webview } from './webview';
-import * as colors from './colors.json'
+import { plotThemeColors, PlotThemeColors, variableColor } from './colors';
 import * as draw from './drawable'
 import * as load from './loader'
 import * as util from './util'
@@ -18,12 +18,13 @@ async function handleVariable(dbg: Debugger, gwVariable: GraphicalWatchVariable)
 			await loader.initMem(dbg, variable);
 			const drawable = await loader.load(dbg, variable);
 			if (drawable !== undefined) {
-				return [origType, drawable.toPlotly(gwVariable.color)];
+				const data = drawable.toPlotly();
+				return [origType, data];
 			}
 		}
-		return ['unknown (' + origType + ')', draw.PlotlyData.empty(gwVariable.color)];
+		return ['unknown (' + origType + ')', draw.PlotlyData.empty()];
 	}
-	return ['not available', draw.PlotlyData.empty(gwVariable.color)];
+	return ['not available', draw.PlotlyData.empty()];
 }
 
 function systemName(system: draw.System): string {
@@ -52,29 +53,18 @@ function createMessagePlot(message: any, system: draw.System): number {
 let drawableData: draw.PlotlyData[] = [];
 let drawableRevision = 0;
 
-function prepareMessage(potlyData: draw.PlotlyData[], colorTheme: vscode.ColorTheme): any {
+function prepareMessage(potlyData: draw.PlotlyData[], variableColors: string[], themeColors: PlotThemeColors): any {
 	let message = {
 		revision: drawableRevision,
-		color: '#888',
-		gridcolor: '#888',
-		activecolor: '#888',
+		...themeColors,
 		projection: 'orthographic',
 		plots: [] as any
 	};
-	if (colorTheme.kind === vscode.ColorThemeKind.Light) {
-		message.color = '#555';
-		message.gridcolor = '#aaa';
-		message.activecolor = '#aaa';
-	} else { // Dark or HighContrast
-		message.color = '#aaa';
-		message.gridcolor = '#555';
-		message.activecolor = '#bbb';
-	}
-	const themeColors = colorTheme.kind === vscode.ColorThemeKind.Light ? colors.light : colors.dark;
-	for (let d of potlyData) {
+	for (let i = 0; i < potlyData.length; ++i) {
+		const d = potlyData[i];
 		if (d.traces.length < 1)
 			continue;
-		const colorStr = d.colorId >= 0 ? themeColors.colors[d.colorId] : themeColors.color;
+		const colorStr = variableColors[i];
 		const plotId = createMessagePlot(message, d.system);
 		for (let trace of d.traces) {
 			if (trace.type === "bar")
@@ -134,9 +124,11 @@ export function activate(context: vscode.ExtensionContext) {
 		webview,
 		{ webviewOptions: { retainContextWhenHidden: true } }
 	));
-	const postDrawableData = () => {
+	const postDrawableData = (variables: GraphicalWatchVariable[]) => {
 		++drawableRevision;
-		const message = prepareMessage(drawableData, vscode.window.activeColorTheme);
+		const themeKind = vscode.window.activeColorTheme.kind;
+		const variableColors = variables.map(variable => variableColor(variable.color, variable.customColor, themeKind));
+		const message = prepareMessage(drawableData, variableColors, plotThemeColors(themeKind));
 		webview.postMessage(message);
 	};
 
@@ -163,7 +155,7 @@ export function activate(context: vscode.ExtensionContext) {
 		}
 		graphicalWatch.refreshAll();
 
-		drawableData = graphicalWatch.variables.map(variable => draw.PlotlyData.empty(variable.color));
+		drawableData = graphicalWatch.variables.map(() => draw.PlotlyData.empty());
 		for (let i = 0; i < graphicalWatch.variables.length; ++i) {
 			const variable = graphicalWatch.variables[i];
 			if (!variable.enabled)
@@ -175,7 +167,7 @@ export function activate(context: vscode.ExtensionContext) {
 			graphicalWatch.refresh(variable);
 		}
 
-		postDrawableData();
+		postDrawableData(graphicalWatch.variables);
 
 		// TEST v
 		//let expr2 = await debugHelper.evaluate("&arrd[0]");
@@ -220,7 +212,7 @@ export function activate(context: vscode.ExtensionContext) {
 			}
 
 			if (e.eventType === GraphicalWatchEventType.Add) {
-				drawableData.push(draw.PlotlyData.empty(e.variable.color));
+				drawableData.push(draw.PlotlyData.empty());
 			}
 			const index = graphicalWatch.variables.indexOf(e.variable);
 			if (index < 0) {
@@ -231,7 +223,7 @@ export function activate(context: vscode.ExtensionContext) {
 			const isStopped = debugHelper.isStopped();
 			const shouldLoad = e.variable.enabled && isStopped;
 			if (!e.variable.enabled) {
-				drawableData[index] = draw.PlotlyData.empty(e.variable.color);
+				drawableData[index] = draw.PlotlyData.empty();
 				e.variable.type = 'not available';
 			} else if (shouldLoad) {
 				load.types.update(debugHelper);
@@ -248,24 +240,33 @@ export function activate(context: vscode.ExtensionContext) {
 			graphicalWatch.refresh(e.variable);
 
 			if (isToggled || shouldLoad) {
-				postDrawableData();
+				postDrawableData(graphicalWatch.variables);
+			}
+		} else if (e.eventType === GraphicalWatchEventType.Color) {
+			if (e.variable) {
+				const index = graphicalWatch.variables.indexOf(e.variable);
+				if (index >= 0 && index < drawableData.length) {
+					postDrawableData(graphicalWatch.variables);
+				}
 			}
 		} else if (e.eventType === GraphicalWatchEventType.Remove) {
 			if (e.variable) {
 				const i = graphicalWatch.variables.indexOf(e.variable);
 				if (i >= 0 && i < drawableData.length) {
 					drawableData.splice(i, 1);
-					postDrawableData();
+					const variables = graphicalWatch.variables.filter(variable => variable !== e.variable);
+					postDrawableData(variables);
 				}
 			}
 		} else if (e.eventType === GraphicalWatchEventType.RemoveAll) {
 			drawableData = [];
-			postDrawableData();
+			postDrawableData([]);
 		}
 	});
 
 	vscode.window.onDidChangeActiveColorTheme((e: vscode.ColorTheme) => {
-		const message = prepareMessage(drawableData, e);
+		const variableColors = graphicalWatch.variables.map(variable => variableColor(variable.color, variable.customColor, e.kind));
+		const message = prepareMessage(drawableData, variableColors, plotThemeColors(e.kind));
 		webview.postMessage(message);
 	});
 }

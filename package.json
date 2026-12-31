@@ -101,34 +101,27 @@
 			{
 				"command": "graphicalWatch.add",
 				"title": "Add",
-				"icon": {
-					"light": "resources/light/add.svg",
-					"dark": "resources/dark/add.svg"
-				}
+				"icon": "$(add)"
 			},
 			{
 				"command": "graphicalWatch.removeAll",
 				"title": "Remove All",
-				"icon": {
-					"light": "resources/light/close-all.svg",
-					"dark": "resources/dark/close-all.svg"
-				}
+				"icon": "$(clear-all)"
 			},
 			{
 				"command": "graphicalWatch.edit",
 				"title": "Edit",
-				"icon": {
-					"light": "resources/light/edit.svg",
-					"dark": "resources/dark/edit.svg"
-				}
+				"icon": "$(edit)"
+			},
+			{
+				"command": "graphicalWatch.changeColor",
+				"title": "Change Color",
+				"icon": "$(symbol-color)"
 			},
 			{
 				"command": "graphicalWatch.remove",
 				"title": "Remove",
-				"icon": {
-					"light": "resources/light/close.svg",
-					"dark": "resources/dark/close.svg"
-				}
+				"icon": "$(remove)"
 			}
 		],
 		"menus": {
@@ -148,12 +141,17 @@
 				{
 					"command": "graphicalWatch.edit",
 					"when": "view == graphicalWatch && viewItem == watchVariable",
-					"group": "inline"
+					"group": "inline@1"
+				},
+				{
+					"command": "graphicalWatch.changeColor",
+					"when": "view == graphicalWatch && viewItem == watchVariable",
+					"group": "inline@2"
 				},
 				{
 					"command": "graphicalWatch.remove",
 					"when": "view == graphicalWatch && viewItem == watchVariable",
-					"group": "inline"
+					"group": "inline@3"
 				}
 			]
 		},
