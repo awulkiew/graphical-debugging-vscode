@@ -106,7 +106,7 @@
 			{
 				"command": "graphicalWatch.removeAll",
 				"title": "Remove All",
-				"icon": "$(clear-all)"
+				"icon": "$(close-all)"
 			},
 			{
 				"command": "graphicalWatch.edit",
@@ -121,7 +121,7 @@
 			{
 				"command": "graphicalWatch.remove",
 				"title": "Remove",
-				"icon": "$(remove)"
+				"icon": "$(close)"
 			},
 			{
 				"command": "graphicalWatch.addFromEditor",
