@@ -119,6 +119,21 @@ export function activate(context: vscode.ExtensionContext) {
 	const debugHelper: Debugger = new Debugger(context);
 	const graphicalWatch: GraphicalWatch = new GraphicalWatch();
 	const webview: Webview = new Webview(context);
+	context.subscriptions.push(vscode.commands.registerCommand(
+		'graphicalWatch.addFromEditor',
+		(_document?: vscode.TextDocument, position?: vscode.Position) => {
+			const editor = vscode.window.activeTextEditor;
+			if (!editor)
+				return;
+
+			const range = editor.selection.isEmpty
+				? editor.document.getWordRangeAtPosition(position || editor.selection.active)
+				: editor.selection;
+			const expression = range ? editor.document.getText(range).trim() : '';
+			if (expression)
+				graphicalWatch.addVariable(expression);
+		}
+	));
 	context.subscriptions.push(vscode.window.registerWebviewViewProvider(
 		'graphicalViewer',
 		webview,

@@ -20,7 +20,7 @@ You can download this extension from [Visual Studio Marketplace](https://marketp
 1. Place a breakpoint
 2. Start debugging
 3. Select the Graphical Debugging icon in the Activity Bar
-4. Click + in Graphical Watch and enter the name of a variable
+4. Click + in Graphical Watch to add a variable or use the editor context menu
 
 #### Customization
 

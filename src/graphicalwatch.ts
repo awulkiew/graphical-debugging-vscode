@@ -59,13 +59,17 @@ export class GraphicalWatchProvider implements vscode.TreeDataProvider<Graphical
 	add(): void {
 		vscode.window.showInputBox({title: "Add", value: ""}).then((input: string | undefined) => {
 			if (input && input != '') {
-				const c = this._colors.pull();
-				const item = new GraphicalWatchVariable(input, c);
-				this._variables.push(item);
-				this._onDidChangeTreeData.fire();
-				this._onChange.fire(new GraphicalWatchEventData(GraphicalWatchEventType.Add, item));
+				this.addVariable(input);
 			}
 		});
+	}
+
+	addVariable(name: string): void {
+		const c = this._colors.pull();
+		const item = new GraphicalWatchVariable(name, c);
+		this._variables.push(item);
+		this._onDidChangeTreeData.fire();
+		this._onChange.fire(new GraphicalWatchEventData(GraphicalWatchEventType.Add, item));
 	}
 
 	edit(item: GraphicalWatchVariable): void {
@@ -163,6 +167,7 @@ export class GraphicalWatch {
 
 	refreshAll() { this.provider.refreshAll(); }
 	refresh(element: GraphicalWatchVariable) { this.provider.refresh(element); }
+	addVariable(name: string) { this.provider.addVariable(name); }
 
 	get onChange(): vscode.Event<GraphicalWatchEventData> { return this.provider.onChange; }
 	get variables(): GraphicalWatchVariable[] { return this.provider.variables; }

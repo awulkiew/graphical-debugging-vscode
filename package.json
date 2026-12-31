@@ -122,9 +122,20 @@
 				"command": "graphicalWatch.remove",
 				"title": "Remove",
 				"icon": "$(remove)"
+			},
+			{
+				"command": "graphicalWatch.addFromEditor",
+				"title": "Add to Graphical Watch"
 			}
 		],
 		"menus": {
+			"editor/context": [
+				{
+					"command": "graphicalWatch.addFromEditor",
+					"when": "editorTextFocus && inDebugMode",
+					"group": "graphicalDebugging"
+				}
+			],
 			"view/title": [
 				{
 					"command": "graphicalWatch.add",
