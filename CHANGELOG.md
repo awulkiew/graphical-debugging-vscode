@@ -13,6 +13,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Enable or disable individual variables in Graphical Watch
 - Change variable colors in Graphical Watch
 - Add variables to Graphical Watch from the editor context menu
+- Persist Graphical Watch state per workspace
 ### Fixed
 - Fix GDB type alias unrolling for types in anonymous namespaces (thanks to Marcel Jacobse)
 - Various webview and chart issues

@@ -48,6 +48,39 @@ export class GraphicalWatchVariable extends vscode.TreeItem {
 	readonly color: number = -1;
 }
 
+export interface GraphicalWatchVariableState {
+	name: string;
+	enabled: boolean;
+	color: number;
+	customColor?: string;
+}
+
+export function isGraphicalWatchVariableStateArray(value: unknown): value is GraphicalWatchVariableState[] {
+	if (!Array.isArray(value)) {
+		return false;
+	}
+
+	const colorPattern = /^#[0-9A-Fa-f]{6}$/;
+	const colorIds = new Set<number>();
+	return value.every(variable => {
+		const isValid =
+			typeof variable === 'object'
+		&& variable !== null
+		&& typeof variable.name === 'string'
+		&& variable.name.trim() !== ''
+		&& typeof variable.enabled === 'boolean'
+		&& Number.isSafeInteger(variable.color)
+		&& variable.color >= 0
+		&& (variable.customColor === undefined
+			|| (typeof variable.customColor === 'string' && colorPattern.test(variable.customColor)));
+		if (!isValid || colorIds.has(variable.color)) {
+			return false;
+		}
+		colorIds.add(variable.color);
+		return true;
+	});
+}
+
 type TreeDataEventParameter = GraphicalWatchVariable | undefined | null | void;
 
 export enum GraphicalWatchEventType { Add, Edit, Toggle, Color, Remove, RemoveAll };
@@ -60,7 +93,16 @@ export class GraphicalWatchEventData {
 }
 
 export class GraphicalWatchProvider implements vscode.TreeDataProvider<GraphicalWatchVariable> {
-	constructor() { }
+	constructor(initialVariables: GraphicalWatchVariableState[] = []) {
+		for (const state of initialVariables) {
+			const variable = new GraphicalWatchVariable(state.name, state.color);
+			variable.type = 'not available';
+			variable.enabled = state.enabled;
+			variable.customColor = state.customColor;
+			this._variables.push(variable);
+			this._colors.reserve(state.color);
+		}
+	}
 	
 	private _onDidChangeTreeData: vscode.EventEmitter<TreeDataEventParameter> = new vscode.EventEmitter<TreeDataEventParameter>();
 	readonly onDidChangeTreeData: vscode.Event<TreeDataEventParameter> = this._onDidChangeTreeData.event;
@@ -158,13 +200,24 @@ export class GraphicalWatchProvider implements vscode.TreeDataProvider<Graphical
 
 	get variables(): GraphicalWatchVariable[] { return this._variables; }
 
+	getState(exclude?: GraphicalWatchVariable): GraphicalWatchVariableState[] {
+		return this._variables
+			.filter(variable => variable !== exclude)
+			.map(variable => ({
+				name: variable.name,
+				enabled: variable.enabled,
+				color: variable.color,
+				customColor: variable.customColor
+			}));
+	}
+
 	private _variables: GraphicalWatchVariable[] = [];
 	private _colors: Colors = new Colors();
 }
 
 export class GraphicalWatch {
-	constructor() {
-		this.provider = new GraphicalWatchProvider();
+	constructor(initialVariables: GraphicalWatchVariableState[] = []) {
+		this.provider = new GraphicalWatchProvider(initialVariables);
 		this.treeView = vscode.window.createTreeView('graphicalWatch', { treeDataProvider: this.provider });
 		this.treeView.onDidChangeCheckboxState(({ items }) => {
 			for (const [item, state] of items) {
@@ -184,6 +237,7 @@ export class GraphicalWatch {
 
 	get onChange(): vscode.Event<GraphicalWatchEventData> { return this.provider.onChange; }
 	get variables(): GraphicalWatchVariable[] { return this.provider.variables; }
+	getState(exclude?: GraphicalWatchVariable): GraphicalWatchVariableState[] { return this.provider.getState(exclude); }
 
 	private provider: GraphicalWatchProvider;
 	private treeView: vscode.TreeView<GraphicalWatchVariable>;

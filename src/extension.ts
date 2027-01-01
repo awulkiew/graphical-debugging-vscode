@@ -1,4 +1,4 @@
-import { GraphicalWatch, GraphicalWatchEventData, GraphicalWatchEventType, GraphicalWatchVariable } from './graphicalwatch';
+import { GraphicalWatch, GraphicalWatchEventData, GraphicalWatchEventType, GraphicalWatchVariable, GraphicalWatchVariableState, isGraphicalWatchVariableStateArray } from './graphicalwatch';
 import { Debugger, Endianness, Language } from './debugger';
 import { Webview } from './webview';
 import { plotThemeColors, PlotThemeColors, variableColor } from './colors';
@@ -52,6 +52,8 @@ function createMessagePlot(message: any, system: draw.System): number {
 
 let drawableData: draw.PlotlyData[] = [];
 let drawableRevision = 0;
+const graphicalWatchStateKey = 'graphicalWatch.variables';
+let flushGraphicalWatchState: (() => Promise<void>) | undefined;
 
 function prepareMessage(potlyData: draw.PlotlyData[], variableColors: string[], themeColors: PlotThemeColors): any {
 	let message = {
@@ -117,7 +119,14 @@ function prepareMessage(potlyData: draw.PlotlyData[], variableColors: string[], 
 export function activate(context: vscode.ExtensionContext) {
 	
 	const debugHelper: Debugger = new Debugger(context);
-	const graphicalWatch: GraphicalWatch = new GraphicalWatch();
+	const storedWatchState = context.workspaceState.get<unknown>(graphicalWatchStateKey, []);
+	let initialWatchVariables: GraphicalWatchVariableState[] = [];
+	if (isGraphicalWatchVariableStateArray(storedWatchState)) {
+		initialWatchVariables = storedWatchState;
+	} else {
+		console.warn('Could not restore Graphical Watch because its saved state is invalid.');
+	}
+	const graphicalWatch: GraphicalWatch = new GraphicalWatch(initialWatchVariables);
 	const webview: Webview = new Webview(context);
 	context.subscriptions.push(vscode.commands.registerCommand(
 		'graphicalWatch.addFromEditor',
@@ -146,6 +155,20 @@ export function activate(context: vscode.ExtensionContext) {
 		const message = prepareMessage(drawableData, variableColors, plotThemeColors(themeKind));
 		webview.postMessage(message);
 	};
+
+	let watchStateUpdate: Promise<void> = Promise.resolve();
+	const saveWatchState = (state: GraphicalWatchVariableState[]): Promise<void> => {
+		watchStateUpdate = watchStateUpdate.then(async () => {
+			try {
+				await context.workspaceState.update(graphicalWatchStateKey, state);
+			} catch (error) {
+				const message = error instanceof Error ? error.message : String(error);
+				console.error(`Could not save Graphical Watch state: ${message}`);
+			}
+		});
+		return watchStateUpdate;
+	};
+	flushGraphicalWatchState = () => saveWatchState(graphicalWatch.getState());
 
 	// TODO: get variables asynchroniously?
 	
@@ -218,6 +241,10 @@ export function activate(context: vscode.ExtensionContext) {
 	});
 
 	graphicalWatch.onChange(async (e: GraphicalWatchEventData) => {
+		saveWatchState(graphicalWatch.getState(
+			e.eventType === GraphicalWatchEventType.Remove ? e.variable : undefined
+		));
+
 		if (e.eventType === GraphicalWatchEventType.Add
 			|| e.eventType === GraphicalWatchEventType.Edit
 			|| e.eventType === GraphicalWatchEventType.Toggle) {
@@ -286,7 +313,9 @@ export function activate(context: vscode.ExtensionContext) {
 	});
 }
 
-export function deactivate() {
-
+export async function deactivate() {
+	if (flushGraphicalWatchState) {
+		await flushGraphicalWatchState();
+	}
 }
 

@@ -11,6 +11,20 @@ export class Colors {
 		return color === undefined ? this.nextColor++ : color;
 	}
 
+	reserve(color: number): void {
+		if (!Number.isSafeInteger(color) || color < 0) {
+			throw new RangeError('Color ID must be a non-negative safe integer.');
+		}
+
+		if (color >= this.nextColor) {
+			for (let availableColor = this.nextColor; availableColor < color; ++availableColor) {
+				this.availableColors.push(availableColor);
+			}
+			this.nextColor = color + 1;
+		}
+		this.availableColors = this.availableColors.filter(availableColor => availableColor !== color);
+	}
+
 	push(color: number): void {
 		if (color < 0 || color >= this.nextColor)
 			return;

@@ -4,7 +4,7 @@ import * as assert from 'assert';
 // as well as import your extension to test it
 import * as vscode from 'vscode';
 import { generatedColor, isLightTheme } from '../../colors';
-import { GraphicalWatchVariable } from '../../graphicalwatch';
+import { GraphicalWatchProvider, GraphicalWatchVariable, isGraphicalWatchVariableStateArray } from '../../graphicalwatch';
 // import * as myExtension from '../../extension';
 
 suite('Extension Test Suite', () => {
@@ -58,5 +58,42 @@ suite('Extension Test Suite', () => {
 			state: vscode.TreeItemCheckboxState.Unchecked,
 			tooltip: 'Enable'
 		});
+	});
+
+	test('restores watch state and assigns new variables an unused color ID', () => {
+		const state = [{
+			name: 'points',
+			enabled: false,
+			color: 2,
+			customColor: '#123ABC'
+		}];
+		const provider = new GraphicalWatchProvider(state);
+
+		assert.deepStrictEqual(provider.getState(), state);
+		assert.strictEqual(provider.variables[0].type, 'not available');
+
+		provider.addVariable('newPoints');
+		assert.strictEqual(provider.getState()[1].color, 0);
+		provider.addVariable('morePoints');
+		assert.strictEqual(provider.getState()[2].color, 1);
+		provider.addVariable('otherPoints');
+		assert.strictEqual(provider.getState()[3].color, 3);
+	});
+
+	test('validates persisted watch state', () => {
+		assert.strictEqual(isGraphicalWatchVariableStateArray([]), true);
+		assert.strictEqual(isGraphicalWatchVariableStateArray([
+			{ name: 'points', enabled: true, color: 0, customColor: '#123ABC' }
+		]), true);
+		assert.strictEqual(isGraphicalWatchVariableStateArray([
+			{ name: 'points', enabled: true, color: -1 }
+		]), false);
+		assert.strictEqual(isGraphicalWatchVariableStateArray([
+			{ name: 'points', enabled: true, color: 0, customColor: 'red' }
+		]), false);
+		assert.strictEqual(isGraphicalWatchVariableStateArray([
+			{ name: 'points', enabled: true, color: 0 },
+			{ name: 'morePoints', enabled: true, color: 0 }
+		]), false);
 	});
 });
