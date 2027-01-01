@@ -285,6 +285,9 @@ export class Webview implements vscode.WebviewViewProvider {
 
 						function isPlotReset(system, eventData) {
 							if (system === 'geographic') {
+								if (eventData['geo.fitbounds'] === 'locations') {
+									return true;
+								}
 								const hasCenter = eventData['geo.center.lon'] !== undefined
 									&& eventData['geo.center.lat'] !== undefined;
 								const hasRotation = eventData['geo.projection.rotation.lon'] !== undefined;
